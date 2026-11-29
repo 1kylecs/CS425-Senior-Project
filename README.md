@@ -27,3 +27,95 @@ To enable Tailscale:
 2. Sign into tailscale account at the given URL
 3. If success, will display the new tailscale URL for nextcloud
 4. Sign in from another device. 
+
+
+
+##Setup Error Codes
+
+The setup wizard displays specific error codes when administrator account creation fails. These codes can be used to identify the cause of a failure and determine how to resolve it.
+
+Error Codes:
+
+ERR_001
+
+Could not connect to the backend server.
+
+ERR_002
+
+A local administrator account already exists.
+
+ERR_003
+
+Could not start the Nextcloud user creation process.
+
+ERR_004
+
+Could not send administrator credentials to Nextcloud.
+
+ERR_005
+
+Nextcloud could not create the user account.
+
+ERR_006
+
+Invalid Nextcloud username.
+
+ERR_007
+
+Nextcloud user creation timed out or was terminated.
+
+ERR_008
+
+Could not assign administrator privileges.
+
+ERR_009
+
+Administrator privilege assignment timed out or was terminated.
+
+ERR_010
+
+Could not save the local administrator account.
+
+ERR_011
+
+Password does not meet the required password requirements.
+
+ERR_012
+
+Nextcloud is unavailable or not installed.
+
+ERR_013
+
+An unexpected backend error occurred.
+
+ERR_014
+
+Missing or invalid administrator credentials.
+
+ERR_015
+
+Invalid JSON received by the backend.
+
+ERR_016
+
+Invalid JSON response received from the backend.
+
+ERR_017
+
+Another administrator setup request is already in progress.
+
+ERR_018
+
+The requested Nextcloud username already exists.
+
+ERR_019
+
+Could not verify existing Nextcloud accounts.
+
+ERR_020
+
+The password has been flagged as a compromised password.
+
+ERR_021
+
+Could not complete account rollback. Manual troubleshooting may be required

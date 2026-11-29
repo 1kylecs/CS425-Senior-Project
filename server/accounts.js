@@ -6,11 +6,11 @@ const accountFile = path.join(__dirname, "admin-account.json");
 
 async function createAdministrator(username, password) {
     //check whether or not an admin account already exists
-    try{
+    try {
         await fs.access(accountFile);
         throw new Error("An admin account already exists.");
-    } catch(error){
-        if (error.code !== "ENOENT"){ //error no entry error
+    } catch (error) {
+        if (error.code !== "ENOENT") { //error no entry error
             throw error;
         }
     }
@@ -20,7 +20,7 @@ async function createAdministrator(username, password) {
 
     //hash the password
     const passwordHash = await new Promise((resolve, reject) => {
-        crypto.scrypt(password, salt, 64, (error, derivedKey) =>{
+        crypto.scrypt(password, salt, 64, (error, derivedKey) => {
             if (error) {
                 reject(error);
                 return;
@@ -33,23 +33,49 @@ async function createAdministrator(username, password) {
 
     //store account info using password hash
     const account = {
-        username : username,
+        username: username,
         salt: salt,
         passwordHash: passwordHash
     };
 
+    //track whether the setup attempt created the account file
     //"wx" prevents overwriting an existing account file
-    await fs.writeFile(
-        accountFile,
-        JSON.stringify(account, null, 2),
-        { flag: "wx", mode: 0o600 } //mode: 0o600 allows only the file owner to read and write on ubuntu
-    );
+    const file = await fs.open(accountFile, "wx", 0o600);
+
+    try {
+        //write the admin account info
+        await file.writeFile(JSON.stringify(account, null, 2));
+
+        //close the file after successfully writing
+        await file.close();
+    } catch (error) {
+        //close the file before attempting cleanup
+        await file.close().catch(() => { });
+
+        //remove the incomplete account file created
+        try{
+            await fs.unlink(accountFile);
+        } catch(cleanupError){
+            //notify the backend that cleanup failed
+            console.error("Local account cleanup failed:", cleanupError.code || cleanupError.name);
+
+            const rollbackError = new Error(
+                "Could not undo account creation."
+            );
+
+            rollbackError.code = "ERR_021";
+            throw rollbackError;
+        }
+
+        //return the original error to the backend
+        throw error;
+    }
 
     return "Administrator account created";
 
 }
 
-async function verifyAdministrator(username, password){
+async function verifyAdministrator(username, password) {
     //read the admin account file
     const data = await fs.readFile(accountFile, "utf8");
 
@@ -74,7 +100,7 @@ async function verifyAdministrator(username, password){
     const usernameMatches = username === account.username;
 
     const passwordMatches = storedHash.length === passwordHash.length &&
-                            crypto.timingSafeEqual(storedHash, passwordHash);
+        crypto.timingSafeEqual(storedHash, passwordHash);
 
     return usernameMatches && passwordMatches;
 
@@ -85,7 +111,7 @@ async function administratorExists() {
     try {
         await fs.access(accountFile);
         return true;
-    } catch(error) {
+    } catch (error) {
         if (error.code === "ENOENT") {
             return false;
         }
@@ -94,7 +120,7 @@ async function administratorExists() {
     }
 }
 
-module.exports = { 
+module.exports = {
     createAdministrator,
     verifyAdministrator,
     administratorExists
