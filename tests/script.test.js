@@ -32,7 +32,12 @@ test("Valid credentials advance to the installation step", () => {
 
     const context = {
         document: {
-            getElementById: getElement
+            getElementById: getElement,
+
+            //simulate retrieving password visibility button
+            querySelectorAll() {
+                return [];
+            }
         },
         window: {
             location: {
@@ -90,7 +95,11 @@ test("Invalid credentials prevent advancing", () => {
 
     const context = {
         document: {
-            getElementById: getElement
+            getElementById: getElement,
+
+            querySelectorAll(){
+                return [];
+            }
         },
         window: {
             location: {
@@ -134,4 +143,4 @@ test("Invalid credentials prevent advancing", () => {
         /Password requires an uppercase letter, lowercase letter, special character, and must be at least 8 characters long./
     )
 
-})
+});

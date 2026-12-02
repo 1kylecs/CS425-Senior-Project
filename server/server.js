@@ -19,8 +19,12 @@ const {
 } = require("./sessions");
 const {
     createNextcloudAdministrator,
-    checkNextcloud
+    checkNextcloud,
+    rollbackNextcloudAccount
 } = require("./nextcloud");
+
+//track whether an admin setup reqauest is running to prevent multiple requests causing interference
+let setupInProgress = false;
 
 const server = http.createServer(async (req, res) => {
 
@@ -37,7 +41,7 @@ const server = http.createServer(async (req, res) => {
         //when info is recieved
         req.on("end", () => {
             try {
-                const { username, password } = JSON.parse(body);
+                const { username, password } = JSON.parse(body) ?? {}; //if someone submits null as their request, return ERR_014 rather than a server error
 
                 //check for provided credentials
                 if (typeof username !== "string" || typeof password !== "string") {
@@ -46,8 +50,24 @@ const server = http.createServer(async (req, res) => {
                     });
 
                     res.end(JSON.stringify({
+                        code: "ERR_014",
                         error: "A username and password are required."
                     }));
+                    return;
+                }
+
+                //validate the username contains only allowed characters
+                if (!/^[a-zA-Z0-9_.-]+$/.test(username.trim())){
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    //return a specific error code for invalid usernames
+                    res.end(JSON.stringify({
+                        code: "ERR_006",
+                        error: "Invalid username. Make sure to use only letters, numbers, underscores (_), periods (.), and hyphens (-)."
+                    }));
+
                     return;
                 }
 
@@ -60,15 +80,106 @@ const server = http.createServer(async (req, res) => {
                     });
 
                     res.end(JSON.stringify({
+                        code: "ERR_011",
                         error: validationError
                     }));
                     return;
                 }
 
-                createNextcloudAdministrator(username.trim(), password)
-                    .then(() => {
-                        //create the dashboard admin after nextcloud suceeds
-                        return createAdministrator(username.trim(), password);
+                //prevent multiple setup requests
+                if (setupInProgress){
+                    res.writeHead(409, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_017",
+                        error: "Administrator setup is already in progress."
+                    }));
+
+                    return;
+                }
+
+                //lock the setup process until account creation is done
+                setupInProgress = true;
+
+                //check whether or not and admin account already exists
+                administratorExists()
+                    .then((exists) => {
+                        //prevent another admin from being created if the server has already been configured
+                        if(exists){
+                            console.error("[Setup] Administrator account already exists.");
+
+                            const error = new Error(
+                                "An admin account already exists."
+                            );
+
+                            error.code = "ERR_002";
+                            throw error;
+                        }
+
+                        //confirm the server has not been configured
+                        console.log("[Setup] No existing local administrator account exists.");
+
+                        //check whether nextloud is availible
+                        return checkNextcloud();
+                    })
+                    .then((availible) => {
+                        //prevent account creation if nextcloud isnt reachable
+                        if (!availible){
+                            console.error("[Setup] Nextcloud is unavailible.");
+
+                            const error = new Error(
+                                "Nextcloud is unavailible, try again later."
+                            );
+
+                            error.code = "ERR_012";
+                            throw error;
+                        }
+
+                        //confirm that nextcloud is availible
+                        console.log("[Setup] Nextcloud is availible.");
+
+                        //create the nextcloud admin account
+                        return createNextcloudAdministrator(username.trim(), password);
+                    })
+                    .then(async() => {
+                        //create the dashboard admin after nextcloud succeeds
+                        console.log("[Setup] Creating local administrator account...");
+
+                        try{
+                            const message = await createAdministrator(username.trim(), password);
+
+                            //confirm that local admin account was created
+                            console.log("[Setup] Local administrator account created successfully.");
+
+                            return message;
+                        } catch(error){
+                            if (error.code === "EEXIST" ||
+                                error.message === "An admin account already exists."
+                            ){
+                                throw error;
+                            }
+
+                            //log the original error code
+                            console.error("[Setup] Local administrator creation failed:", error.code || error.name);
+
+                            if (error.code === "ERR_021"){
+                                throw error;
+                            }
+
+                            //remove nextcloud account if local account creation fails
+                            await rollbackNextcloudAccount(username.trim());
+
+                            //assign error code and desc
+                            const storageError = new Error(
+                                "Could not save the local administrator account."
+                            );
+
+                            storageError.code = "ERR_010";
+
+                            throw storageError;
+                        }
                     })
                     .then((message) => {
                         //automaticaly log in hte new admin
@@ -84,29 +195,101 @@ const server = http.createServer(async (req, res) => {
                         }));
                     })
                     .catch((error) => {
-                        const accountExists = error.message === "An admin account already exists." ||
-                            error.code === "EEXIST"; //EEXIST = file already exists
+                        //log the error code/type to identify why account creation failed
+                        console.error("Administrator account creation failed:",
+                            error.code || error.name);
 
-                        res.writeHead(accountExists ? 409 : 500, {
+                        //check to see if an admin account already exists
+                        const accountExists =
+                            error.code === "ERR_002" ||
+                            error.message === "An admin account already exists." ||
+                            error.code === "EEXIST";
+
+                        //define default values for unexpected backend errors
+                        let statusCode = 500;
+                        let errorCode = "ERR_013";
+                        let errorMessage = "An unexpected server error occurred.";
+
+                        //handle an existing administrator account
+                        if (accountExists) {
+                            statusCode = 409;
+                            errorCode = "ERR_002";
+                            errorMessage = "An administrator account already exists.";
+                        }
+
+                        //handle the custom Nextcloud error codes
+                        else if ([
+                            "ERR_003",
+                            "ERR_004",
+                            "ERR_005",
+                            "ERR_006",
+                            "ERR_007",
+                            "ERR_008",
+                            "ERR_009",
+                            "ERR_010",
+                            "ERR_012",
+                            "ERR_018",
+                            "ERR_019",
+                            "ERR_020",
+                            "ERR_021"
+                        ].includes(error.code)) {
+
+                            //use the error code and safe message defined in nextcloud.js
+                            errorCode = error.code;
+                            errorMessage = error.message;
+
+                            //invalid username is a client error rather than a server error
+                            if (errorCode === "ERR_006") {
+                                statusCode = 400; //http bad request
+                            }
+
+                            //return service unavailible if nextcloud is not reachable
+                            else if (errorCode === "ERR_012") {
+                                statusCode = 503; //http 503 -> service unavailible
+                            }
+
+                            else if (errorCode === "ERR_018"){
+                                statusCode = 409; //http 409, account conflict
+                            }
+
+                            else if (errorCode === "ERR_020"){
+                                statusCode = 400; //bad request if nextcloud rejects password
+                            }
+                        }
+
+                        //send the appropriate HTTP status code to the frontend
+                        res.writeHead(statusCode, {
                             "Content-Type": "application/json"
                         });
 
+                        //send the specific error code and description to the frontend
                         res.end(JSON.stringify({
-                            error: accountExists
-                                ? "An administrator account already exists."
-                                : "Could not create an administrator account."
+                            code: errorCode,
+                            error: errorMessage
                         }));
+                    }).finally(() => {
+                        //release the setup lock (success doesnt matter)
+                        setupInProgress = false;
                     });
             } catch (error) {
 
-                console.error("Administrator setup error:", error);
+                //log the error
+                console.error("Administrator setup error:", error.code || error.name);
 
-                res.writeHead(400, {
+                //determine if the request constains malformed JSON
+                const invalidRequest = error instanceof SyntaxError;
+
+                //return 400 for malformed, 500 for unexpected errors
+                res.writeHead(invalidRequest ? 400 : 500, {
                     "Content-Type": "application/json"
                 });
 
+                //return the appropriate error code and desc
                 res.end(JSON.stringify({
-                    error: "Invalid administrator setup request."
+                    code: invalidRequest ? "ERR_015" : "ERR_013",
+                    error: invalidRequest ?
+                    "Invalid administrator setup request." :
+                    "An unexpected server error occured."
                 }));
             }
         });

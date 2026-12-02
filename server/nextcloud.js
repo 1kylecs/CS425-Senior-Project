@@ -1,16 +1,22 @@
 const { execFile, spawn } = require("node:child_process");
-const { create } = require("node:domain");
 const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
 
 const developmentMode = process.env.NEXTCLOUD_MODE === "mock";
 
-//check whethere nextcloud is running
+//create custom error code and description to identify specific setup failiures
+function createNextcloudError(code, message) {
+    const error = new Error(message);
+    error.code = code;
+    return error;
+}
+
+//check whether nextcloud is running
 async function checkNextcloud() {
 
     //simulate nextcloud during development
-    if(developmentMode) {
+    if (developmentMode) {
         console.log("[MOCK] Checking Nextcloud stauts...");
         return true;
     }
@@ -31,9 +37,70 @@ async function checkNextcloud() {
         const status = JSON.parse(stdout);
 
         return status.installed === true;
-    } catch(error) {
+    } catch (error) {
         console.error("Nextcloud status check failed:", error.message);
         return false;
+    }
+}
+
+//check whehter the requested username already exists in nextcloud
+async function nextcloudUserExists(username) {
+    try {
+        //retrieve existing nextcloud accounts
+        const { stdout } = await execFileAsync("docker", [
+            "exec",
+            "-u", "www-data",
+            "nextcloud",
+            "php", "occ",
+            "user:list",
+            "--output=json"
+        ], { timeout: 10000 });
+
+        //convert the returned JSON into an object
+        const users = JSON.parse(stdout);
+
+        //compare the requested username against existsing usernames
+        return Object.keys(users).some(
+            existingUsername =>
+                existingUsername.toLowerCase() === username.toLowerCase()
+        );
+    } catch (error) {
+        console.error("[Nextcloud] Account check failed:", error.code || error.name);
+
+        throw createNextcloudError(
+            "ERR_019",
+            "Could not verify existing Nextcloud accounts."
+        );
+    }
+}
+
+//remove newly created account if setup fails
+async function rollbackNextcloudAccount(username) {
+    if (developmentMode) {
+        return;
+    }
+
+    console.log("[Nextcloud] Rolling back account creation...");
+
+    try {
+        await execFileAsync("docker", [
+            "exec",
+            "-u", "www-data",
+            "nextcloud",
+            "php", "occ",
+            "user:delete",
+            "--",
+            username
+        ], { timeout: 60000 });
+
+        console.log("[Nextcloud] Account rollback successful.");
+    } catch (error) {
+        console.error("[Nextcloud] Account rollback failed.", error.code || error.name);
+
+        throw createNextcloudError(
+            "ERR_021",
+            "Could not undo account creation."
+        );
     }
 }
 
@@ -47,8 +114,22 @@ async function createNextcloudAdministrator(username, password) {
 
     //validate the username before passing it to Nextcloud
     if (!/^[a-zA-Z0-9_.-]+$/.test(username)) { //validate that it contains only allowed characters with regex
-        throw new Error("Invalid Nextcloud username.");
+        throw createNextcloudError(
+            "ERR_006",
+            "Invalid Nextcloud username."
+        );
     }
+
+    //check whether the requested nextcloud account already exists
+    if (await nextcloudUserExists(username)) {
+        throw createNextcloudError(
+            "ERR_018",
+            "This Nextcloud username already exists."
+        );
+    }
+
+    //log the nextcloud account creation
+    console.log("[Nextcloud] Creating account...");
 
     //create the customer account in the existing Nextcloud container
     await new Promise((resolve, reject) => {
@@ -62,23 +143,72 @@ async function createNextcloudAdministrator(username, password) {
             "sh",
             username
         ], {
-            stdio: ["pipe", "pipe", "pipe"]
+            stdio: ["pipe", "pipe", "pipe"],
+            timeout: 60000 //add 60 second timeout
         });
 
-        let stderr = "";
+        //prevent output pipes from filling up
+        child.stdout.resume();
 
-        child.stderr.on("data", chunk => {
-            stderr += chunk.toString();
+        //capture nextcloud error output for specific failiures
+        let errorOutput = "";
+
+        //capture standard output
+        child.stdout.on("data", (data) => {
+            errorOutput += data.toString();
         });
 
-        child.on("error", reject);
+        //capture standard error output
+        child.stderr.on("data", (data) => {
+            errorOutput += data.toString();
+        });
 
-        child.on("close", code => {
-            if (code === 0) {
+        //handle errors when starting or running docker
+        child.on("error", (error) => {
+            console.error("[Nextcloud] Docker process error:", error.code || error.name);
+
+            reject(createNextcloudError(
+                "ERR_003",
+                "Could not start the Nextcloud user creation process."
+            ));
+        });
+
+        //handle errors when sending password to docker, prevents unhandled input stream error from crashing the backend
+        child.stdin.on("error", (error) => {
+            console.error("[Nextcloud] Password input stream error:", error.code || error.name);
+
+            reject(createNextcloudError(
+                "ERR_004",
+                "Could not send credentials to Nextcloud."
+            ));
+        });
+
+        child.on("close", (code, signal) => {
+            //check to see if process was terminated by timeout (SIGTERM)
+            if (signal === "SIGTERM") {
+                console.error("[Nextcloud] User creation process terminated.");
+
+                reject(createNextcloudError(
+                    "ERR_007",
+                    "Nextcloud user creation timed out or was terminated."
+                ));
+            } else if (code === 0) {
+                //successful account creation
                 resolve();
-            } else {
-                reject(new Error(
-                    `Nextcloud user creation failed (exit code ${code}): ${stderr}`
+            } else if (errorOutput.toLowerCase().includes("compromised")) {
+                //handle passwords rejected by nextcloud policy
+                reject(createNextcloudError(
+                    "ERR_020",
+                    "This password has been flagged as a compromised password, enter a new password."
+                ));
+            }
+            else {
+                //log the exit code for backend troublshooting
+                console.error("[Nextcloud] User creation failed. Exit code:", code);
+
+                reject(createNextcloudError(
+                    "ERR_005",
+                    "Nextcloud could not create the user account."
                 ));
             }
         });
@@ -87,23 +217,53 @@ async function createNextcloudAdministrator(username, password) {
         child.stdin.end(password + "\n");
     });
 
-    //give the customer administrator privileges
-    await execFileAsync("docker", [
-        "exec",
-        "-u", "www-data",
-        "nextcloud",
-        "php", "occ",
-        "group:adduser",
-        "admin",
-        username
-    ], { timeout: 10000 });
+    //confirm that nextcloud user creation command completed
+    console.log("[Nextcloud] User account created successfully");
 
+    //log the beginnning of admin privelege assignment
+    console.log("[Nextcloud] Assigning administrator privileges to account...");
+
+    //give the customer administrator privileges (60 second timeout grace period)
+    try {
+        await execFileAsync("docker", [
+            "exec",
+            "-u", "www-data",
+            "nextcloud",
+            "php", "occ",
+            "group:adduser",
+            "admin",
+            username
+        ], { timeout: 60000 });
+    } catch (error) {
+        //log the error info
+        console.error("[Nextcloud] Administrator privileges assignment failed:", error.code || error.name);
+
+        //remove newly created account if privilege assingment fails
+        await rollbackNextcloudAccount(username);
+
+        //check if node terminated the process using SIGTERM
+        if (error.killed && error.signal === "SIGTERM") {
+            throw createNextcloudError(
+                "ERR_009",
+                "Administrator pivilege assignmnet timed out or was terminated."
+            );
+        }
+
+        //handle other failures
+        throw createNextcloudError(
+            "ERR_008",
+            "Could not assign administrator pivileges."
+        );
+    }
+
+    //confirm account creation was successful, diplay username
     console.log(`Nextcloud administrator created: ${username}`);
 
     return true;
 }
 
-module.exports = { 
+module.exports = {
     checkNextcloud,
-    createNextcloudAdministrator
+    createNextcloudAdministrator,
+    rollbackNextcloudAccount
 };
