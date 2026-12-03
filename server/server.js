@@ -1,0 +1,553 @@
+const http = require("node:http");
+
+const fs = require("node:fs");
+const path = require("node:path");
+const webpageFolder = path.join(__dirname, "../webpage");
+const fsPromise = require("node:fs/promises");
+
+const { getSessionToken } = require("./cookies");
+const { validateAccount } = require("../webpage/setupWizard/validation");
+const {
+    createAdministrator,
+    verifyAdministrator,
+    administratorExists
+} = require("./accounts");
+const {
+    createSession,
+    getSession,
+    deleteSession
+} = require("./sessions");
+const {
+    createNextcloudAdministrator,
+    checkNextcloud,
+    rollbackNextcloudAccount
+} = require("./nextcloud");
+
+//track whether an admin setup reqauest is running to prevent multiple requests causing interference
+let setupInProgress = false;
+
+const server = http.createServer(async (req, res) => {
+
+    //check to see if frontend requested admin setup
+    if (req.method === "POST" && req.url === "/api/setup") {
+
+        let body = "";
+
+        //recieve info sent by frontend
+        req.on("data", chunk => {
+            body += chunk;
+        });
+
+        //when info is recieved
+        req.on("end", () => {
+            try {
+                const { username, password } = JSON.parse(body) ?? {}; //if someone submits null as their request, return ERR_014 rather than a server error
+
+                //check for provided credentials
+                if (typeof username !== "string" || typeof password !== "string") {
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_014",
+                        error: "A username and password are required."
+                    }));
+                    return;
+                }
+
+                //validate the username contains only allowed characters
+                if (!/^[a-zA-Z0-9_.-]+$/.test(username.trim())){
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    //return a specific error code for invalid usernames
+                    res.end(JSON.stringify({
+                        code: "ERR_006",
+                        error: "Invalid username. Make sure to use only letters, numbers, underscores (_), periods (.), and hyphens (-)."
+                    }));
+
+                    return;
+                }
+
+                //validate username and password requirements
+                const validationError = validateAccount(username, password, password);
+
+                if (validationError) {
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_011",
+                        error: validationError
+                    }));
+                    return;
+                }
+
+                //prevent multiple setup requests
+                if (setupInProgress){
+                    res.writeHead(409, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_017",
+                        error: "Administrator setup is already in progress."
+                    }));
+
+                    return;
+                }
+
+                //lock the setup process until account creation is done
+                setupInProgress = true;
+
+                //check whether or not and admin account already exists
+                administratorExists()
+                    .then((exists) => {
+                        //prevent another admin from being created if the server has already been configured
+                        if(exists){
+                            console.error("[Setup] Administrator account already exists.");
+
+                            const error = new Error(
+                                "An admin account already exists."
+                            );
+
+                            error.code = "ERR_002";
+                            throw error;
+                        }
+
+                        //confirm the server has not been configured
+                        console.log("[Setup] No existing local administrator account exists.");
+
+                        //check whether nextloud is availible
+                        return checkNextcloud();
+                    })
+                    .then((availible) => {
+                        //prevent account creation if nextcloud isnt reachable
+                        if (!availible){
+                            console.error("[Setup] Nextcloud is unavailible.");
+
+                            const error = new Error(
+                                "Nextcloud is unavailible, try again later."
+                            );
+
+                            error.code = "ERR_012";
+                            throw error;
+                        }
+
+                        //confirm that nextcloud is availible
+                        console.log("[Setup] Nextcloud is availible.");
+
+                        //create the nextcloud admin account
+                        return createNextcloudAdministrator(username.trim(), password);
+                    })
+                    .then(async() => {
+                        //create the dashboard admin after nextcloud succeeds
+                        console.log("[Setup] Creating local administrator account...");
+
+                        try{
+                            const message = await createAdministrator(username.trim(), password);
+
+                            //confirm that local admin account was created
+                            console.log("[Setup] Local administrator account created successfully.");
+
+                            return message;
+                        } catch(error){
+                            if (error.code === "EEXIST" ||
+                                error.message === "An admin account already exists."
+                            ){
+                                throw error;
+                            }
+
+                            //log the original error code
+                            console.error("[Setup] Local administrator creation failed:", error.code || error.name);
+
+                            if (error.code === "ERR_021"){
+                                throw error;
+                            }
+
+                            //remove nextcloud account if local account creation fails
+                            await rollbackNextcloudAccount(username.trim());
+
+                            //assign error code and desc
+                            const storageError = new Error(
+                                "Could not save the local administrator account."
+                            );
+
+                            storageError.code = "ERR_010";
+
+                            throw storageError;
+                        }
+                    })
+                    .then((message) => {
+                        //automaticaly log in hte new admin
+                        const token = createSession(username.trim());
+
+                        res.writeHead(200, {
+                            "Content-Type": "application/json",
+                            "Set-Cookie": `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`
+                        });
+
+                        res.end(JSON.stringify({
+                            message: message
+                        }));
+                    })
+                    .catch((error) => {
+                        //log the error code/type to identify why account creation failed
+                        console.error("Administrator account creation failed:",
+                            error.code || error.name);
+
+                        //check to see if an admin account already exists
+                        const accountExists =
+                            error.code === "ERR_002" ||
+                            error.message === "An admin account already exists." ||
+                            error.code === "EEXIST";
+
+                        //define default values for unexpected backend errors
+                        let statusCode = 500;
+                        let errorCode = "ERR_013";
+                        let errorMessage = "An unexpected server error occurred.";
+
+                        //handle an existing administrator account
+                        if (accountExists) {
+                            statusCode = 409;
+                            errorCode = "ERR_002";
+                            errorMessage = "An administrator account already exists.";
+                        }
+
+                        //handle the custom Nextcloud error codes
+                        else if ([
+                            "ERR_003",
+                            "ERR_004",
+                            "ERR_005",
+                            "ERR_006",
+                            "ERR_007",
+                            "ERR_008",
+                            "ERR_009",
+                            "ERR_010",
+                            "ERR_012",
+                            "ERR_018",
+                            "ERR_019",
+                            "ERR_020",
+                            "ERR_021"
+                        ].includes(error.code)) {
+
+                            //use the error code and safe message defined in nextcloud.js
+                            errorCode = error.code;
+                            errorMessage = error.message;
+
+                            //invalid username is a client error rather than a server error
+                            if (errorCode === "ERR_006") {
+                                statusCode = 400; //http bad request
+                            }
+
+                            //return service unavailible if nextcloud is not reachable
+                            else if (errorCode === "ERR_012") {
+                                statusCode = 503; //http 503 -> service unavailible
+                            }
+
+                            else if (errorCode === "ERR_018"){
+                                statusCode = 409; //http 409, account conflict
+                            }
+
+                            else if (errorCode === "ERR_020"){
+                                statusCode = 400; //bad request if nextcloud rejects password
+                            }
+                        }
+
+                        //send the appropriate HTTP status code to the frontend
+                        res.writeHead(statusCode, {
+                            "Content-Type": "application/json"
+                        });
+
+                        //send the specific error code and description to the frontend
+                        res.end(JSON.stringify({
+                            code: errorCode,
+                            error: errorMessage
+                        }));
+                    }).finally(() => {
+                        //release the setup lock (success doesnt matter)
+                        setupInProgress = false;
+                    });
+            } catch (error) {
+
+                //log the error
+                console.error("Administrator setup error:", error.code || error.name);
+
+                //determine if the request constains malformed JSON
+                const invalidRequest = error instanceof SyntaxError;
+
+                //return 400 for malformed, 500 for unexpected errors
+                res.writeHead(invalidRequest ? 400 : 500, {
+                    "Content-Type": "application/json"
+                });
+
+                //return the appropriate error code and desc
+                res.end(JSON.stringify({
+                    code: invalidRequest ? "ERR_015" : "ERR_013",
+                    error: invalidRequest ?
+                    "Invalid administrator setup request." :
+                    "An unexpected server error occured."
+                }));
+            }
+        });
+
+        return;
+    }
+
+    //check if frontend requested admin login
+    if (req.method === "POST" && req.url === "/api/login") {
+
+        let body = "";
+
+        //recieve login info from frontend
+        req.on("data", chunk => {
+            body += chunk;
+        });
+
+        req.on("end", async () => {
+            try {
+                const { username, password } = JSON.parse(body);
+
+                console.log("Login request received:", {
+                    username: username,
+                    passwordProvided: typeof password === "string"
+                });
+
+                //validate provided creds
+                if (typeof username !== "string" || typeof password !== "string") {
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        error: "A username and password are required."
+                    }));
+
+                    return;
+                }
+
+                //verify credentials against stored admin account
+                const valid = await verifyAdministrator(username.trim(), password);
+
+                if (!valid) {
+                    res.writeHead(401, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        error: "Invalid username or password"
+                    }));
+
+                    return;
+                }
+
+                //create session after succesful login
+                const token = createSession(username.trim());
+
+                //Set-Cookie remembers the token
+                res.writeHead(200, {
+                    "Content-Type": "application/json",
+                    "Set-Cookie": `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`
+                });
+
+                res.end(JSON.stringify({
+                    message: "Login successful"
+                }));
+
+            } catch (error) {
+                console.error("Administrator login error:", error);
+
+                res.writeHead(500, {
+                    "Content-Type": "application/json"
+                });
+
+                res.end(JSON.stringify({
+                    error: "Could not process request"
+                }));
+            }
+        });
+
+        return;
+    }
+
+    if (req.method === "POST" && req.url === "/api/logout") {
+        const token = getSessionToken(req);
+
+        if (token) {
+            deleteSession(token);
+        }
+
+        //remove the browsers session cookie
+        res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Set-Cookie": "session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+        });
+
+        res.end(JSON.stringify({
+            message: "Logged out successfully"
+        }));
+
+        return;
+    }
+
+    //check whether or not the current user is logged in
+    if (req.method === "GET" && req.url === "/api/me") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        res.writeHead(200, {
+            "Content-Type": "application/json"
+        });
+
+        res.end(JSON.stringify({
+            username: session.username
+        }));
+
+        return;
+    }
+
+    const loginFiles = {
+        "/login": "login.html",
+        "/login.css": "login.css",
+        "/login.js": "login.js",
+        "/dashboard": "dashboard.html",
+        "/dashboard.css": "dashboard.css",
+        "/dashboard.js": "dashboard.js"
+    };
+
+    //only allow authenticated admins to access dashboard
+    if (req.method === "GET" && req.url === "/dashboard") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(302, {
+                "Location": "/login"
+            });
+
+            res.end();
+
+            return;
+        }
+    }
+
+    if (req.method === "GET" && loginFiles[req.url]) {
+        const filePath = path.join(webpageFolder, loginFiles[req.url]);
+
+        try {
+            const content = await fsPromise.readFile(filePath);
+
+            const contentType = filePath.endsWith(".css")
+                ? "text/css"
+                : filePath.endsWith(".js")
+                    ? "application/javascript"
+                    : "text/html";
+
+            res.writeHead(200, {
+                "Content-Type": contentType
+            });
+
+            res.end(content);
+        } catch (error) {
+            res.writeHead(404);
+            res.end("File not found");
+        }
+
+        return;
+    }
+
+    //decide which page to display when visiting the server
+    if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
+        try {
+            const accountExists = await administratorExists();
+
+            //if no admin account exists, run the setup wizard
+            if (!accountExists) {
+                req.url = "/index.html";
+            }
+            else {
+                const token = getSessionToken(req);
+                const session = getSession(token);
+
+                //admin already exists, redirect to the dashboard/login
+                res.writeHead(302, {
+                    "Location": session ? "/dashboard" : "/login"
+                });
+
+                res.end();
+
+                return;
+            }
+        } catch (error) {
+            console.error("Could not check admin account", error);
+
+            res.writeHead(500);
+            res.end("Could not determine server setup status");
+
+            return;
+        }
+    }
+
+    const files = {
+        "/": ["index.html", "text/html"],
+        "/index.html": ["index.html", "text/html"],
+        "/style.css": ["style.css", "text/css"],
+        "/script.js": ["script.js", "text/javascript"],
+        "/validation.js": ["validation.js", "text/javascript"]
+    };
+
+    const requestedFile = files[req.url];
+
+    if (req.method === "GET" && requestedFile) {
+        const filePath = path.join(
+            __dirname,
+            "..",
+            "webpage",
+            "setupWizard",
+            requestedFile[0])
+
+        fs.readFile(filePath, (error, data) => {
+            if (error) {
+                res.writeHead(500);
+                res.end("Could not load webpage.");
+                return;
+            }
+
+            res.writeHead(200, {
+                "Content-Type": requestedFile[1]
+            });
+
+            res.end(data);
+        });
+
+        return;
+    }
+
+    res.writeHead(404);
+    res.end("Not found");
+});
+
+const HOST = process.env.HOST || "127.0.0.1";
+
+if (require.main === module) {
+    server.listen(3000, HOST, () => {
+        console.log(`Backend running at http://${HOST}:3000`);
+    });
+}
+
+module.exports = server;
