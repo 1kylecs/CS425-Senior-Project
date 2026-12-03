@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Create User Account</title>
+        <link rel="stylesheet" href="/createUser.css">
+        <script src="/validation.js" defer></script>
+        <script src="/createUser.js" defer></script>
+    </head>
+
+    <body>
+        <header>
+            <h1>Personal Cloud Server</h1>
+            <a id="back-button" href="/dashboard">Back to Dashboard</a>
+        </header>
+
+        <main>
+            <section class="create-user-card">
+                <h2>Create User Account</h2>
+                <p>Create a new user account for your personal cloud server.</p>
+
+                <form id="create-user-form" method="post" action="/api/users">
+                    <label for="username">Username</label>
+                    <input type="text" id="username"
+                        placeholder="Enter username" required>
+
+                    <label for="password">Password</label>
+                    <input type="password" id="password"
+                        placeholder="Enter password" required>
+
+                    <label for="confirm-password">Confirm Password</label>
+                    <input type="password" id="confirm-password"
+                        placeholder="Confirm password" required>
+
+                    <p id="status-message" role="status"></p>
+
+                    <button type="submit" id="submit-button">
+                        Create User Account
+                    </button>
+                </form>
+            </section>
+        </main>
+    </body>
+</html>
