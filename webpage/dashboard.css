@@ -1,19 +1,32 @@
+/*dark mode color palette*/
+:root {
+    --background: #10141c;
+    --card-background: #1c2431;
+    --border-color: #303948;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --success: #15803d;
+    --danger: #b93838;
+}
+
 /*page stlying*/
 body {
     font-family: Arial, sans-serif;
-    background-color: beige;
+    background-color: var(--background);
     margin: 0;
-    color: black;
+    color: var(--text-primary);
 }
 
 /*top nav bar*/
 header {
-    background-color: white;
+    background-color: var(--card-background);
     padding: 20px 40px;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.1);
+    border-bottom: 1px solid var(--border-color);
 }
 
 header h1 {
@@ -23,17 +36,18 @@ header h1 {
 
 /*logout button*/
 #logout-button {
-    background-color: lightblue;
-    color: white;
+    background-color: var(--border-color);
+    color: var(--text-primary);
     border: none;
-    border-radius: 5px;
+    border-radius: 8px;
     padding: 10px 18px;
     font-size: 14px;
     cursor: pointer;
+    transition: background-color 0.2s;
 }
 
 #logout-button:hover {
-    background-color: royalblue;
+    background-color: #475569;
 }
 
 /*main dashbaord content*/
@@ -49,22 +63,24 @@ main h2 {
 }
 
 main > p {
-    color: gray;
+    color: var(--text-secondary);
     margin-bottom: 30px;
 }
 
 /*dashboard card*/
 .dashboard-grid {
+    align-items: start;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 100%), 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 20px;
 }
 
 .dashboard-card {
-    background-color: white;
+    background-color: var(--card-background);
     padding: 25px;
-    border-radius: 10px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
 .dashboard-card h3 {
@@ -73,26 +89,89 @@ main > p {
 }
 
 .dashboard-card p {
-    color: gray;
+    color: var(--text-secondary);
     line-height: 1.5;
 }
 
 /*open files link*/
 #files-link {
     display: inline-block;
-    background-color: lightblue;
+    background-color: var(--primary);
     color: white;
     text-decoration: none;
     padding: 10px 16px;
-    border-radius: 5px;
+    border-radius: 8px;
     margin-top: 10px;
+    transition: background-color 0.2s;
 }
 
 #files-link:hover {
-    background-color: royalblue;
+    background-color: var(--primary-hover);
 }
 
-/*small screens*/
+/*server controls*/
+.server-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.server-controls button {
+    flex: 1;
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+/*start button*/
+#start-button {
+    background-color: var(--success);
+}
+
+#start-button:hover:not(:disabled) {
+    background-color: #166534;
+}
+
+/*stop button*/
+#stop-button {
+    background-color: var(--danger);
+}
+
+#stop-button:hover:not(:disabled) {
+    background-color: #991b1b;
+}
+
+/*restart button*/
+#restart-button {
+    background-color: var(--primary);
+}
+
+#restart-button:hover:not(:disabled) {
+    background-color: var(--primary-hover);
+}
+
+/*disabled server controls*/
+#start-button:disabled,
+#stop-button:disabled,
+#restart-button:disabled {
+    background-color: var(--border-color);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+/*server operation message*/
+#server-message {
+    font-size: 14px;
+    margin-bottom: 0;
+}
+
+/*smaller screens*/
 @media (max-width: 600px) {
     header {
         padding: 15px 20px;
@@ -105,4 +184,181 @@ main > p {
     main{
         margin-top: 25px;
     }
+}
+
+/*remote access status*/
+#tailscale-status {
+    font-size: 14px;
+    font-weight: bold;
+}
+
+#tailscale-status.online {
+    color: #4ade80;
+}
+
+#tailscale-status.offline {
+    color: #f87171;
+}
+
+.remote-description {
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1.5;
+}
+
+/*remote server address*/
+.remote-address {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    border-top: 1px solid var(--border-color);
+    padding-top: 15px;
+    margin-top: 20px;
+    font-size: 14px;
+    color: var(--text-secondary);
+}
+
+#remote-ip {
+    color: var(--text-primary);
+    font-weight: bold;
+}
+
+/*remote access buttons*/
+.remote-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 15px;
+}
+
+.remote-controls button {
+    width: 100%;
+    padding: 12px;
+    border: none;
+    border-radius: 8px;
+    color: white;
+    font-size: 14px;
+    font-weight: bold;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+#connect-device-button {
+    background-color: var(--primary);
+}
+
+#connect-device-button:hover {
+    background-color: var(--primary-hover);
+}
+
+#manage-devices-button {
+    background-color: var(--border-color);
+}
+
+#manage-devices-button:hover {
+    background-color: #475569;
+}
+
+/*connection instructions*/
+#connection-instructions,
+#device-section {
+    border-top: 1px solid var(--border-color);
+    margin-top: 20px;
+    padding-top: 15px;
+}
+
+#connection-instructions h4,
+#device-section h4 {
+    margin-top: 0;
+    margin-bottom: 15px;
+}
+
+#connection-instructions ol {
+    padding-left: 20px;
+    color: var(--text-secondary);
+    font-size: 14px;
+    line-height: 1.8;
+}
+
+#connection-instructions p {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+#remote-url {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px;
+    background-color: var(--background);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font-size: 14px;
+}
+
+/*vpn device list*/
+#device-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.device-card {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    background-color: var(--background);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 12px;
+}
+
+.device-info {
+    min-width: 0;
+}
+
+.device-name {
+    font-size: 14px;
+    font-weight: bold;
+    overflow-wrap: anywhere;
+}
+
+.device-details {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin-top: 5px;
+}
+
+.device-status {
+    font-size: 13px;
+    font-weight: bold;
+}
+
+.device-status.online {
+    color: #4ade80;
+}
+
+.device-status.offline {
+    color: var(--text-secondary);
+}
+
+/*server status indicator*/
+#server-status {
+    font-size: 14px;
+    font-weight: bold;
+}
+
+#server-status.online {
+    color: #4ade80;
+}
+
+#server-status.offline {
+    color: #f87171;
+}
+
+#server-status.pending {
+    color: #fb923c;
 }

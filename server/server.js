@@ -6,25 +6,41 @@ const webpageFolder = path.join(__dirname, "../webpage");
 const fsPromise = require("node:fs/promises");
 
 const { getSessionToken } = require("./cookies");
+
 const { validateAccount } = require("../webpage/setupWizard/validation");
+
 const {
     createAdministrator,
     verifyAdministrator,
     administratorExists
 } = require("./accounts");
+
 const {
     createSession,
     getSession,
     deleteSession
 } = require("./sessions");
+
 const {
     createNextcloudAdministrator,
     checkNextcloud,
     rollbackNextcloudAccount
 } = require("./nextcloud");
 
+const {
+    getServerStatus,
+    startServer,
+    stopServer,
+    restartServer,
+    getTailscaleStatus
+} = require("./services");
+
+
 //track whether an admin setup reqauest is running to prevent multiple requests causing interference
 let setupInProgress = false;
+
+//track whether a server operation is currently running
+let serverOperationInProgress = false;
 
 const server = http.createServer(async (req, res) => {
 
@@ -417,6 +433,180 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({
             username: session.username
         }));
+
+        return;
+    }
+
+    //get the current status of the Nextcloud container
+    if (req.method === "GET" && req.url === "/api/server/status"){
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        //only allow authenticated admins
+        if (!session){
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        try {
+            const status = await getServerStatus();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                status: status
+            }));
+        } catch(error){
+            console.error("[Server] Could not retrieve status:", error.message);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Could not retrieve server status."
+            }));
+        }
+
+        return;
+    }
+
+    //handle server control requests
+    if (req.method === "POST" && [
+        "/api/server/start",
+        "/api/server/stop",
+        "/api/server/restart"
+    ].includes(req.url)){
+
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        //check if the user is authenticated, if no session not authenticated and throw error
+        if (!session){
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        //reject requests without the required server control header
+        if (req.headers["x-server-control"] !== "true"){
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Invalid server control request."
+            }));
+
+            return;
+        }
+
+        //prevent simultaneous server operations
+        if (serverOperationInProgress){
+            res.writeHead(409, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Another server operation is already in progress."
+            }));
+
+            return;
+        }
+
+        serverOperationInProgress = true;
+
+        try{
+            //wait to assign value, depending on the API endpoint being req
+            let status;
+
+            //execute the server operation being req
+            if (req.url === "/api/server/start"){
+                status = await startServer();
+            }
+            else if (req.url === "/api/server/stop"){
+                status = await stopServer();
+            }
+            else if (req.url === "/api/server/restart"){
+                status = await restartServer();
+            }
+
+            //return the updated server status
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                status: status
+            }));
+        } catch(error){
+            console.error("[Server] Server operation failed:", error.message);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Could not perform server operation."
+            }));
+        } finally {
+            serverOperationInProgress = false;
+        }
+
+        return;
+    }
+
+    //retrieve tailscal connection status
+    if (req.method === "GET" && req.url === "/api/tailscale/status"){
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session){
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+
+            return;
+        }
+
+        try{
+            const status = await getTailscaleStatus();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify(status));
+        } catch(error){
+            console.error("Failed to retrieve Tailscale status:", error);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unable to retrieve remote access status"
+            }));
+        }
 
         return;
     }
