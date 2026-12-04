@@ -1,4 +1,4 @@
-/*page stlying*/
+/*page styling*/
 body {
     font-family: Arial, sans-serif;
     background-color: beige;
@@ -77,8 +77,9 @@ main > p {
     line-height: 1.5;
 }
 
-/*open files link*/
-#files-link {
+/*dashboard navigation buttons*/
+#files-link,
+#create-user-button {
     display: inline-block;
     background-color: lightblue;
     color: white;
@@ -88,8 +89,14 @@ main > p {
     margin-top: 10px;
 }
 
-#files-link:hover {
+#files-link:hover,
+#create-user-button:hover {
     background-color: royalblue;
+}
+
+/*create user account button*/
+#create-user-button {
+    margin-top: 20px;
 }
 
 /*small screens*/
