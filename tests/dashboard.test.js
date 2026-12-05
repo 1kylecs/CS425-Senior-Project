@@ -7,21 +7,27 @@ const vm = require("node:vm");
 //unit test
 
 //test normal behaviour
-test("Dashboard displays admin username", async() => {
+test("Dashboard displays admin username", async () => {
     const elements = {};
 
-    function getElement(id){
-        if (!elements[id]){
+    function getElement(id) {
+        if (!elements[id]) {
             elements[id] = {
                 textContent: "",
                 disabled: false,
                 href: "",
-                addEventListener(event, callback){
+                classList: {
+                    add() { },
+                    remove() { },
+                    toggle() { }
+                },
+                replaceChildren() { },
+                addEventListener(event, callback) {
                     this[event] = callback;
                 }
             };
         }
-        
+
         return elements[id];
     }
 
@@ -36,12 +42,39 @@ test("Dashboard displays admin username", async() => {
                 href: "/dashboard"
             }
         },
-        fetch: async () => ({
-            ok: true,
-            json: async() => ({
-                username: "testadmin"
-            })
-        })
+        fetch: async (url) => {
+            if (url === "/api/me") {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        username: "testadmin"
+                    })
+                };
+            }
+
+            if (url === "/api/server/status") {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        status: "running"
+                    })
+                };
+            }
+
+            if (url === "/api/tailscale/status") {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        connected: true,
+                        ip: "100.64.0.1",
+                        remoteUrl: "http://100.64.0.1:3000",
+                        devices: []
+                    })
+                };
+            }
+
+            throw new Error(`Unexpected API request: ${url}`);
+        }
     };
 
     const scriptPath = path.join(
@@ -58,25 +91,30 @@ test("Dashboard displays admin username", async() => {
 
     //verify the admin info is displayed
     assert.equal(getElement("username").textContent, "testadmin");
-    assert.equal(getElement("server-status").textContent, "Online");
+    assert.equal(getElement("server-status").textContent, "● Online");
+    assert.equal(getElement("tailscale-status").textContent, "● VPN Online");
+
+    assert.equal(getElement("start-button").disabled, true);
+    assert.equal(getElement("stop-button").disabled, false);
+    assert.equal(getElement("restart-button").disabled, false);
 });
 
 //test unauthrozied access
-test("Dashboard redirects unauthorized users to login", async() => {
+test("Dashboard redirects unauthorized users to login", async () => {
     const elements = {};
 
-    function getElement(id){
-        if (!elements[id]){
+    function getElement(id) {
+        if (!elements[id]) {
             elements[id] = {
                 textContent: "",
                 disabled: false,
                 href: "",
-                addEventListener(event, callback){
+                addEventListener(event, callback) {
                     this[event] = callback;
                 }
             };
         }
-        
+
         return elements[id];
     }
 

@@ -23,6 +23,7 @@ const {
 
 const {
     createNextcloudAdministrator,
+    createNextcloudUser,
     checkNextcloud,
     rollbackNextcloudAccount
 } = require("./nextcloud");
@@ -653,17 +654,221 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    // Handle regular Nextcloud user account creation
+    if (req.method === "POST" && req.url === "/api/users") {
+
+        // Verify that the administrator is authenticated
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        // Require JSON content for user creation requests
+        const contentType = req.headers["content-type"] || "";
+
+        if (contentType.split(";")[0].trim().toLowerCase() !== "application/json") {
+            res.writeHead(415, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Content-Type must be application/json."
+            }));
+
+            return;
+        }
+
+        const chunks = [];
+        let bodySize = 0;
+        const MAX_BODY_SIZE = 16 * 1024;
+
+        // Receive account information from the frontend
+        req.on("data", chunk => {
+            if (res.writableEnded) {
+                return;
+            }
+
+            bodySize += chunk.length;
+
+            // Prevent excessively large requests
+            if (bodySize > MAX_BODY_SIZE) {
+                res.writeHead(413, {
+                    "Content-Type": "application/json"
+                });
+
+                res.end(JSON.stringify({
+                    error: "Request body is too large."
+                }));
+
+                return;
+            }
+
+            chunks.push(chunk);
+        });
+
+        // Handle errors while receiving the request
+        req.on("error", (error) => {
+            console.error("[Users] Request error:", error.code || error.name);
+
+            if (!res.writableEnded && !res.destroyed) {
+                res.writeHead(400, {
+                    "Content-Type": "application/json"
+                });
+
+                res.end(JSON.stringify({
+                    error: "Could not receive account information."
+                }));
+            }
+        });
+
+        // Process the received account information
+        req.on("end", async () => {
+            // Stop processing if a response has already been sent
+            if (res.writableEnded) {
+                return;
+            }
+
+            try {
+                const body = Buffer.concat(chunks).toString("utf8");
+                const { username, password } = JSON.parse(body) ?? {};
+
+                // Check that valid credentials were provided
+                if (typeof username !== "string" ||
+                    typeof password !== "string" ||
+                    !username.trim() || !password) {
+
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_014",
+                        error: "A username and password are required."
+                    }));
+
+                    return;
+                }
+
+                // Validate username and password requirements
+                const validationError = validateAccount(username, password, password);
+
+                if (validationError) {
+                    res.writeHead(400, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_011",
+                        error: validationError
+                    }));
+
+                    return;
+                }
+
+                // Check whether Nextcloud is available
+                if (!(await checkNextcloud())) {
+                    res.writeHead(503, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        code: "ERR_012",
+                        error: "Nextcloud is currently unavailable."
+                    }));
+
+                    return;
+                }
+
+                // Create the regular Nextcloud user account
+                await createNextcloudUser(username, password);
+
+                // Send successful account creation response
+                res.writeHead(201, {
+                    "Content-Type": "application/json"
+                });
+
+                res.end(JSON.stringify({
+                    message: "User account created successfully.",
+                    username: username
+                }));
+
+            } catch (error) {
+                console.error("[Users] Account creation failed:", error.code || error.name);
+
+                // Define default values for unexpected errors
+                let statusCode = 500;
+                let errorCode = "ERR_013";
+                let errorMessage = "An unexpected server error occurred.";
+
+                // Handle malformed JSON requests
+                if (error instanceof SyntaxError) {
+                    statusCode = 400;
+                    errorCode = "ERR_015";
+                    errorMessage = "Invalid JSON request.";
+                }
+
+                // Handle custom Nextcloud error codes
+                else if ([
+                    "ERR_003",
+                    "ERR_004",
+                    "ERR_005",
+                    "ERR_006",
+                    "ERR_007",
+                    "ERR_018",
+                    "ERR_019",
+                    "ERR_020"
+                ].includes(error.code)) {
+                    errorCode = error.code;
+                    errorMessage = error.message;
+
+                    if (errorCode === "ERR_006" ||
+                        errorCode === "ERR_020") {
+                        statusCode = 400;
+                    } else if (errorCode === "ERR_018") {
+                        statusCode = 409;
+                    }
+                }
+
+                // Send the error response to the frontend
+                res.writeHead(statusCode, {
+                    "Content-Type": "application/json"
+                });
+
+                res.end(JSON.stringify({
+                    code: errorCode,
+                    error: errorMessage
+                }));
+            }
+        });
+
+        return;
+    }
+
     const loginFiles = {
         "/login": "login.html",
         "/login.css": "login.css",
         "/login.js": "login.js",
         "/dashboard": "dashboard.html",
         "/dashboard.css": "dashboard.css",
-        "/dashboard.js": "dashboard.js"
+        "/dashboard.js": "dashboard.js",
+        "/create-user": "createUser.html",
+        "/createUser.css": "createUser.css",
+        "/createUser.js": "createUser.js"
     };
 
     //only allow authenticated admins to access dashboard
-    if (req.method === "GET" && req.url === "/dashboard") {
+    if (req.method === "GET" &&
+        (req.url === "/dashboard" || req.url === "/create-user")) {
         const token = getSessionToken(req);
         const session = getSession(token);
 

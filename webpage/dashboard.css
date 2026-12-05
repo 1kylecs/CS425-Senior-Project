@@ -94,7 +94,8 @@ main > p {
 }
 
 /*open files link*/
-#files-link {
+#files-link,
+#create-user-button {
     display: inline-block;
     background-color: var(--primary);
     color: white;
@@ -105,8 +106,14 @@ main > p {
     transition: background-color 0.2s;
 }
 
-#files-link:hover {
+#files-link:hover,
+#create-user-button:hover {
     background-color: var(--primary-hover);
+}
+
+/*create user account button*/
+#create-user-button {
+    margin-top: 20px;
 }
 
 /*server controls*/

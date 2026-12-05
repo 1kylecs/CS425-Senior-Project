@@ -271,8 +271,130 @@ async function createNextcloudAdministrator(username, password) {
     return true;
 }
 
+// Create a regular Nextcloud user account
+async function createNextcloudUser(username, password) {
+
+    // Check that a username and password were provided
+    if(typeof username !== "string" ||
+       typeof password !== "string" ||
+       !username || !password) {
+        throw createNextcloudError(
+            "ERR_006",
+            "Username and password are required."
+        );
+    }
+
+    // Check that the username contains only allowed characters
+    if (/[^a-zA-Z0-9_.-]/.test(username)) {
+        throw createNextcloudError(
+            "ERR_006",
+            "Invalid Nextcloud username."
+        );
+    }
+
+    // Prevent invalid characters in the password
+    if (/[\r\n\0]/.test(password)) {
+        throw createNextcloudError(
+            "ERR_006",
+            "Password contains invalid characters."
+        );
+    }
+
+    // Simulate user account creation during development
+    if (developmentMode) {
+        console.log(`[MOCK] Creating Nextcloud user: ${username}`);
+        return true;
+    }
+
+    // Check whether the requested username already exists
+    if (await nextcloudUserExists(username)) {
+        throw createNextcloudError(
+            "ERR_018",
+            "This Nextcloud username already exists."
+        );
+    }
+
+    // Create the regular Nextcloud user account
+    console.log("[Nextcloud] Creating user account...");
+
+    await new Promise((resolve, reject) => {
+        const child = spawn("docker", [
+            "exec", "-i", "-u", "www-data", "nextcloud", "sh", "-c",
+            'IFS= read -r OC_PASS; export OC_PASS; exec php occ user:add --password-from-env -- "$1"',
+            "sh", username
+        ], { stdio: ["pipe", "pipe", "pipe"], timeout: 60000 });
+
+        child.stdout.resume();
+
+        let errorOutput = "";
+
+        child.stdout.on("data", (data) => {
+            errorOutput += data.toString();
+        });
+
+        child.stderr.on("data", (data) => {
+            errorOutput += data.toString();
+        });
+
+        // Handle Docker process errors
+        child.on("error", (error) => {
+            console.error("[Nextcloud] Docker process error:", error.code || error.name);
+
+            reject(createNextcloudError(
+                "ERR_003",
+                "Could not start the Nextcloud user creation process."
+            ));
+        });
+
+        // Handle password input errors
+        child.stdin.on("error", (error) => {
+            console.error("[Nextcloud] Password input stream error:", error.code || error.name);
+
+            reject(createNextcloudError(
+                "ERR_004",
+                "Could not send credentials to Nextcloud."
+            ));
+        });
+
+        // Handle the completion of the user creation process
+        child.on("close", (code, signal) => {
+            if (signal === "SIGTERM") {
+                console.error("[Nextcloud] User creation process terminated.");
+
+                reject(createNextcloudError(
+                    "ERR_007",
+                    "Nextcloud user creation timed out or was terminated."
+                ));
+            } else if (code === 0) {
+                resolve();
+            } else if (errorOutput.toLowerCase().includes("compromised")) {
+                reject(createNextcloudError(
+                    "ERR_020",
+                    "This password has been flagged as a compromised password, enter a new password."
+                ));
+            } else {
+                console.error("[Nextcloud] User creation failed. Exit code:", code);
+
+                reject(createNextcloudError(
+                    "ERR_005",
+                    "Nextcloud could not create the user account."
+                ));
+            }
+        });
+
+        // Send the password to Nextcloud through standard input
+        child.stdin.end(password + "\n");
+    });
+
+    // Confirm successful user account creation
+    console.log(`Nextcloud user created: ${username}`);
+
+    return true;
+}
+
 module.exports = {
     checkNextcloud,
     createNextcloudAdministrator,
+    createNextcloudUser,
     rollbackNextcloudAccount
 };
