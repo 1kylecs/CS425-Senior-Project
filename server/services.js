@@ -99,10 +99,37 @@ async function getTailscaleStatus(){
     };
 }
 
+//storage capacity and usage info using df
+async function getStorageStatus(){
+    const { stdout } = await execFileAsync(
+        "/usr/bin/df",
+        ["-B1", "--output=source,fstype,size,used,avail,pcent,target",  "/"],
+        { timeout: 5000 }
+    );
+
+    //skip header and separate each value
+    const lines = stdout.trim().split("\n");
+
+    //assign df values to variable
+    const [device, filesystem, total, used, available, percentage, mountPoint] = lines[1].trim().split(/\s+/); //line[1] is the data we want, line[0] is just headers
+
+    //typecast number from string so we can convert later
+    return {
+        device,
+        filesystem,
+        mountPoint,
+        total: Number(total),
+        used: Number(used),
+        available: Number(available),
+        percentage: parseInt(percentage, 10)
+    };
+}
+
 module.exports = {
     getServerStatus,
     startServer,
     stopServer,
     restartServer,
-    getTailscaleStatus
+    getTailscaleStatus,
+    getStorageStatus
 };

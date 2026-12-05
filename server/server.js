@@ -32,7 +32,8 @@ const {
     startServer,
     stopServer,
     restartServer,
-    getTailscaleStatus
+    getTailscaleStatus,
+    getStorageStatus
 } = require("./services");
 
 
@@ -605,6 +606,47 @@ const server = http.createServer(async (req, res) => {
 
             res.end(JSON.stringify({
                 error: "Unable to retrieve remote access status"
+            }));
+        }
+
+        return;
+    }
+
+    //get storage device info and usage
+    if (req.method === "GET" && req.url === "/api/storage/status"){
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session){
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+
+            return;
+        }
+
+        try{
+            const status = await getStorageStatus();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify(status));
+
+        } catch(error){
+            console.error("Failed to retrieve storage status:", error);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unable to retrieve storage status"
             }));
         }
 
