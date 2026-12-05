@@ -6,7 +6,7 @@ const execFileAsync = promisify(execFile);
 //helper function to execute restricted docker command without a pw
 function execDocker(args, options = {}){
     return execFileAsync(
-        "/usr/bin/sudo",
+        "/usr/bin/docker",
         args,
         options
     );
