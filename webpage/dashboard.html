@@ -109,6 +109,19 @@
 
                 <p id="tailscale-status">Checking connection...</p>
 
+                <!--Configure Tailscale authentication-->
+                <div id="tailscale-setup-section" hidden>
+                    <button id="tailscale-setup-button" disabled>
+                        Configure Remote Access
+                    </button>
+
+                    <p id="tailscale-setup-message" role="status"></p>
+
+                    <a id="tailscale-auth-link" target="_blank" rel="noopener noreferrer" hidden>
+                        Authenticate with Tailscale
+                    </a>
+                </div>
+
                 <p class="remote-description">
                     Manage devices that can access your cloud server away from home.
                 </p>

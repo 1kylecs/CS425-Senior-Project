@@ -132,7 +132,7 @@ test("Dashboard displays admin username", async () => {
     //verify the admin info is displayed
     assert.equal(getElement("username").textContent, "testadmin");
     assert.equal(getElement("server-status").textContent, "● Online");
-    assert.equal(getElement("tailscale-status").textContent, "● VPN Online");
+    assert.equal(elements["tailscale-status"].textContent, "● Server VPN Connected");
 
     assert.equal(getElement("start-button").disabled, true);
     assert.equal(getElement("stop-button").disabled, false);

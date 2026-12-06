@@ -13,6 +13,14 @@ const tailscaleStatus = document.getElementById("tailscale-status");
 const remoteIp = document.getElementById("remote-ip");
 const remoteUrl = document.getElementById("remote-url");
 
+//Tailscale authentication elements
+const tailscaleSetupSection = document.getElementById("tailscale-setup-section");
+const tailscaleSetupButton = document.getElementById("tailscale-setup-button");
+const tailscaleSetupMessage = document.getElementById("tailscale-setup-message");
+const tailscaleAuthLink = document.getElementById("tailscale-auth-link");
+
+let tailscaleAuthenticationPending = false;
+
 const connectDeviceButton = document.getElementById("connect-device-button");
 const manageDevicesButton = document.getElementById("manage-devices-button");
 
@@ -205,6 +213,125 @@ function renderDevices(devices) {
     }
 }
 
+//retrieve and monitor Tailscale authentication
+async function checkTailscaleAuthentication(attempt = 0) {
+    if (!tailscaleAuthenticationPending) {
+        return;
+    }
+
+    try {
+        const response = await fetch("/api/tailscale/auth");
+
+        if (response.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error);
+        }
+
+        //authentication completed successfully
+        if (data.backendState === "Running") {
+            tailscaleAuthenticationPending = false;
+            tailscaleAuthLink.hidden = true;
+
+            tailscaleSetupMessage.textContent =
+                "Tailscale authentication successful.";
+
+            await loadTailscaleStatus();
+            return;
+        }
+
+        //display the authentication link
+        if (data.authUrl) {
+            const url = new URL(data.authUrl);
+
+            if (url.protocol !== "https:" ||
+                url.hostname !== "login.tailscale.com") {
+                throw new Error("Invalid authentication URL.");
+            }
+
+            tailscaleAuthLink.href = url.href;
+            tailscaleAuthLink.hidden = false;
+
+            tailscaleSetupMessage.textContent =
+                "Complete authentication using the link below.";
+        }
+
+        //stop checking after approximately five minutes
+        if (attempt >= 100) {
+            throw new Error("Authentication timed out. Please try again.");
+        }
+
+        //check authentication again after three seconds
+        setTimeout(() => {
+            checkTailscaleAuthentication(attempt + 1);
+        }, 3000);
+
+    } catch (error) {
+        tailscaleAuthenticationPending = false;
+        tailscaleSetupButton.disabled = !canControlServer;
+        tailscaleAuthLink.hidden = true;
+        tailscaleSetupMessage.textContent = error.message;
+    }
+}
+
+//initiate Tailscale authentication from the dashboard
+async function configureRemoteAccess() {
+    if (!canControlServer || tailscaleAuthenticationPending) {
+        return;
+    }
+
+    tailscaleAuthenticationPending = true;
+    tailscaleSetupButton.disabled = true;
+    tailscaleAuthLink.hidden = true;
+
+    tailscaleSetupMessage.textContent =
+        "Starting Tailscale authentication...";
+
+    try {
+        const response = await fetch("/api/tailscale/setup", {
+            method: "POST",
+            headers: {
+                "X-Server-Control": "true"
+            }
+        });
+
+        if (response.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error);
+        }
+
+        if (data.alreadyConnected) {
+            tailscaleAuthenticationPending = false;
+            tailscaleSetupMessage.textContent =
+                "Tailscale is already connected.";
+
+            await loadTailscaleStatus();
+            return;
+        }
+
+        tailscaleSetupMessage.textContent =
+            "Waiting for authentication link...";
+
+        await checkTailscaleAuthentication();
+
+    } catch (error) {
+        tailscaleAuthenticationPending = false;
+        tailscaleSetupButton.disabled = !canControlServer;
+        tailscaleSetupMessage.textContent = error.message;
+    }
+}
+
 //retrieve remote access information from the backend
 async function loadTailscaleStatus() {
     try {
@@ -222,8 +349,16 @@ async function loadTailscaleStatus() {
         const data = await response.json();
 
         tailscaleStatus.textContent = data.connected
-            ? "● VPN Online"
-            : "● VPN Offline";
+            ? "● Server VPN Connected"
+            : "● Server VPN Disconnected";
+
+        //only allow local administrators to initiate authentication
+        tailscaleSetupSection.hidden =
+            !canControlServer ||
+            (data.connected && !tailscaleAuthenticationPending);
+
+        tailscaleSetupButton.disabled =
+            !canControlServer || tailscaleAuthenticationPending;
 
         //dynamically toggle status color based on online class
         tailscaleStatus.classList.toggle("online", data.connected);
@@ -457,6 +592,8 @@ manageDevicesButton.addEventListener("click", async () => {
         await loadTailscaleStatus();
     }
 });
+
+tailscaleSetupButton.addEventListener("click", configureRemoteAccess);
 
 //set nextcloud url based on the servers address
 if (filesLink) {

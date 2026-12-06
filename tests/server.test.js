@@ -8,13 +8,13 @@ const server = require("../server/server");
 const { createSession, deleteSession } = require("../server/sessions");
 
 //unit test to make sure user is logged in to access information
-test("Unauthenticated users cannot access information", async() => {
+test("Unauthenticated users cannot access information", async () => {
     //start serevre on a temporary port
     await new Promise(resolve => {
         server.listen(0, "127.0.0.1", resolve);
     });
 
-    try{
+    try {
         const port = server.address().port;
 
         //request account info withnout a session cookie
@@ -25,7 +25,7 @@ test("Unauthenticated users cannot access information", async() => {
         //verify the server rejects the req
         assert.equal(response.status, 401);
         assert.equal(result.error, "Not authenticated");
-    } finally{
+    } finally {
         //stop server after test
         await new Promise((resolve, reject) => {
             server.close(error => error ? reject(error) : resolve());
@@ -254,5 +254,75 @@ test("Unauthenticated users cannot access the user creation page", async () => {
 
         assert.equal(response.status, 302);
         assert.equal(response.headers.get("location"), "/login");
+    });
+});
+
+//reject unauthenticated Tailscale status requests
+test("Unauthenticated users cannot retrieve Tailscale authentication", async () => {
+    await withTestServer(false, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/auth`, {
+            headers: headers
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 401);
+        assert.equal(result.error, "Unauthorized");
+    });
+});
+
+//reject unauthenticated Tailscale setup requests
+test("Unauthenticated users cannot initiate Tailscale setup", async () => {
+    await withTestServer(false, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/setup`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 401);
+        assert.equal(result.error, "Unauthorized");
+    });
+});
+
+//reject authentication status requests through loopback
+test("Loopback connections cannot retrieve Tailscale authentication", async () => {
+    await withTestServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/auth`, {
+            headers: headers
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            result.error,
+            "VPN setup requires a local network connection."
+        );
+    });
+});
+
+//reject Tailscale setup requests through loopback
+test("Loopback connections cannot initiate Tailscale setup", async () => {
+    await withTestServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/setup`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            result.error,
+            "VPN setup requires a local network connection."
+        );
     });
 });

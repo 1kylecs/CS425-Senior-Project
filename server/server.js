@@ -34,6 +34,8 @@ const {
     stopServer,
     restartServer,
     getTailscaleStatus,
+    startTailscaleAuthentication,
+    getTailscaleAuthentication,
     getStorageStatus,
     getServerDiagnostics,
     isLocalConnection
@@ -45,6 +47,9 @@ let setupInProgress = false;
 
 //track whether a server operation is currently running
 let serverOperationInProgress = false;
+
+//prevent simultaneous Tailscale setup requests
+let tailscaleSetupInProgress = false;
 
 const server = http.createServer(async (req, res) => {
 
@@ -589,7 +594,92 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    //retrieve tailscal connection status
+    //initiate or retrieve Tailscale authentication
+    if (
+        (req.method === "POST" && req.url === "/api/tailscale/setup") ||
+        (req.method === "GET" && req.url === "/api/tailscale/auth")
+    ) {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+
+        if (!session) {
+            res.writeHead(401);
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+            return;
+        }
+
+        //restrict authentication to direct local connections
+        const remoteAddress = req.socket.remoteAddress || "";
+        const ip = remoteAddress.replace(/^::ffff:/, "");
+
+        if (!isLocalConnection(remoteAddress) ||
+            ip === "127.0.0.1" || ip === "::1") {
+            res.writeHead(403);
+            res.end(JSON.stringify({
+                error: "VPN setup requires a local network connection."
+            }));
+            return;
+        }
+
+        //retrieve authentication status
+        if (req.method === "GET") {
+            try {
+                const status = await getTailscaleAuthentication();
+
+                res.writeHead(200);
+                res.end(JSON.stringify(status));
+            } catch (error) {
+                res.writeHead(500);
+                res.end(JSON.stringify({
+                    error: "Unable to retrieve authentication status."
+                }));
+            }
+
+            return;
+        }
+
+        //protect against unauthorized cross-origin requests
+        if (req.headers["x-server-control"] !== "true") {
+            res.writeHead(403);
+            res.end(JSON.stringify({
+                error: "Invalid request."
+            }));
+            return;
+        }
+
+        if (tailscaleSetupInProgress || serverOperationInProgress) {
+            res.writeHead(409);
+            res.end(JSON.stringify({
+                error: "Another operation is in progress."
+            }));
+            return;
+        }
+
+        tailscaleSetupInProgress = true;
+
+        try {
+            const result = await startTailscaleAuthentication();
+
+            res.writeHead(200);
+            res.end(JSON.stringify(result));
+        } catch (error) {
+            res.writeHead(500);
+            res.end(JSON.stringify({
+                error: "Unable to initiate Tailscale authentication."
+            }));
+        } finally {
+            tailscaleSetupInProgress = false;
+        }
+
+        return;
+    }
+
+    //retrieve tailscale connection status
     if (req.method === "GET" && req.url === "/api/tailscale/status") {
         const token = getSessionToken(req);
         const session = getSession(token);

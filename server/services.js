@@ -208,6 +208,7 @@ async function getTailscaleStatus() {
         data.Self?.Online === true;  //?. optional chaining, return undefined if not availible
 
     const ip = data.TailscaleIPs?.find(isIPv4) || null;
+    const backendState = data.BackendState || "Unknown";
 
     //retrieve visible devices connected to the vpn
     const devices = Object.values(data.Peer || {}).map(device => ({
@@ -219,9 +220,69 @@ async function getTailscaleStatus() {
 
     return {
         connected: connected,
+        backendState: backendState,
         ip: ip,
         remoteUrl: connected && ip ? `http://${ip}:3000` : null,
         devices: devices
+    };
+}
+
+//initiate Tailscale authentication
+async function startTailscaleAuthentication() {
+    const status = await getTailscaleStatus();
+
+    //avoid reauthentication if already connected
+    if (status.backendState === "Running") {
+        return {
+            alreadyConnected: true
+        };
+    }
+
+    await runDockerCommand([
+        "exec",
+        "tailscale",
+        "tailscale",
+        "up",
+        "--hostname=mycloud",
+        "--accept-dns=false",
+        "--timeout=1s"
+    ]).catch(async (error) => {
+        //authentication may still be pending after the timeout
+        const output = await runDockerCommand([
+            "exec",
+            "tailscale",
+            "tailscale",
+            "status",
+            "--json"
+        ]);
+
+        const data = JSON.parse(output);
+
+        if (!data.AuthURL && data.BackendState !== "Running") {
+            throw error;
+        }
+    });
+
+    return {
+        alreadyConnected: false
+    };
+}
+
+//retrieve pending Tailscale authentication information
+async function getTailscaleAuthentication() {
+    const output = await runDockerCommand([
+        "exec",
+        "tailscale",
+        "tailscale",
+        "status",
+        "--json"
+    ]);
+
+    const data = JSON.parse(output);
+
+    return {
+        backendState: data.BackendState || "Unknown",
+        authUrl: data.AuthURL || null
     };
 }
 
@@ -262,5 +323,7 @@ module.exports = {
     stopServer,
     restartServer,
     getTailscaleStatus,
+    startTailscaleAuthentication,
+    getTailscaleAuthentication,
     getStorageStatus
 };
