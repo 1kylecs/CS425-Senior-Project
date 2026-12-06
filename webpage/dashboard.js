@@ -20,6 +20,16 @@ const connectionInstructions = document.getElementById("connection-instructions"
 const deviceSection = document.getElementById("device-section");
 const deviceList = document.getElementById("device-list");
 
+//storage info
+const storageDevice = document.getElementById("storage-device");
+const storageFilesystem = document.getElementById("storage-filesystem");
+const storageUsed = document.getElementById("storage-used");
+const storageTotal = document.getElementById("storage-total");
+const storageAvailable = document.getElementById("storage-available");
+const storagePercentage = document.getElementById("storage-percentage");
+const storageBarFill = document.getElementById("storage-bar-fill");
+const storageMessage = document.getElementById("storage-message");
+
 //update the displayed server status and available buttons
 function updateServerStatus(status) {
     serverStatus.classList.remove("online", "offline", "pending");
@@ -203,6 +213,46 @@ async function loadTailscaleStatus() {
     }
 }
 
+//convert bytes to GB
+function formatBytes(bytes) {
+    const gibibytes = bytes / (1024 ** 3);
+    return `${gibibytes.toFixed(1)} GiB`;
+}
+
+//get storage information from the backend
+async function loadStorageStatus() {
+    try {
+        const response = await fetch("/api/storage/status");
+
+        if (response.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error("Unable to retrieve storage status");
+        }
+
+        const data = await response.json();
+
+        storageDevice.textContent = data.device;
+        storageFilesystem.textContent = data.filesystem;
+
+        storageUsed.textContent = formatBytes(data.used);
+        storageTotal.textContent = formatBytes(data.total);
+        storageAvailable.textContent =
+            `${formatBytes(data.available)} available`;
+
+        storagePercentage.textContent = `${data.percentage}% used`;
+        storageBarFill.style.width = `${data.percentage}%`;
+
+        storageMessage.textContent = "";
+    } catch (error) {
+        storageMessage.textContent = "Storage information unavailable.";
+        console.error(error);
+    }
+}
+
 //check if the admin is logged in
 async function loadDashboard() {
     try {
@@ -221,6 +271,7 @@ async function loadDashboard() {
         //retrieve current nextcloud and tailscale server status
         await loadServerStatus();
         await loadTailscaleStatus();
+        await loadStorageStatus();
 
     } catch (error) {
         serverStatus.textContent = "Unable to connect";

@@ -40,6 +40,36 @@
             </div>
 
             <div class="dashboard-card">
+                <h3>Storage Overview</h3>
+
+                <div class="storage-details">
+                    <span>Storage Device</span>
+                    <span id="storage-device">Checking...</span>
+                </div>
+
+                <div class="storage-details">
+                    <span>Filesystem</span>
+                    <span id="storage-filesystem">Checking...</span>
+                </div>
+
+                <div class="storage-capacity">
+                    <span id="storage-used">--</span> of
+                    <span id="storage-total">--</span> used
+                </div>
+
+                <div class="storage-bar">
+                    <div id="storage-bar-fill"></div>
+                </div>
+
+                <div class="storage-details">
+                    <span id="storage-percentage">--% used</span>
+                    <span id="storage-available">-- available</span>
+                </div>
+
+                <p id="storage-message"></p>
+            </div>
+
+            <div class="dashboard-card">
                 <h3>Remote Access</h3>
 
                 <p id="tailscale-status">Checking connection...</p>

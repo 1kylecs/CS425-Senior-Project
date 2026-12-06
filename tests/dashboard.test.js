@@ -13,6 +13,7 @@ test("Dashboard displays admin username", async () => {
     function getElement(id) {
         if (!elements[id]) {
             elements[id] = {
+                style: {},
                 textContent: "",
                 disabled: false,
                 href: "",
@@ -73,6 +74,21 @@ test("Dashboard displays admin username", async () => {
                 };
             }
 
+            if (url === "/api/storage/status") {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        device: "/dev/mmcblk0p2",
+                        filesystem: "ext4",
+                        mountPoint: "/",
+                        total: 100 * 1024 ** 3,
+                        used: 25 * 1024 ** 3,
+                        available: 75 * 1024 ** 3,
+                        percentage: 25
+                    })
+                };
+            }
+
             throw new Error(`Unexpected API request: ${url}`);
         }
     };
@@ -97,6 +113,14 @@ test("Dashboard displays admin username", async () => {
     assert.equal(getElement("start-button").disabled, true);
     assert.equal(getElement("stop-button").disabled, false);
     assert.equal(getElement("restart-button").disabled, false);
+
+    assert.equal(getElement("storage-device").textContent, "/dev/mmcblk0p2");
+    assert.equal(getElement("storage-filesystem").textContent, "ext4");
+    assert.equal(getElement("storage-used").textContent, "25.0 GiB");
+    assert.equal(getElement("storage-total").textContent, "100.0 GiB");
+    assert.equal(getElement("storage-available").textContent, "75.0 GiB available");
+    assert.equal(getElement("storage-percentage").textContent, "25% used");
+    assert.equal(getElement("storage-bar-fill").style.width, "25%");
 });
 
 //test unauthrozied access
