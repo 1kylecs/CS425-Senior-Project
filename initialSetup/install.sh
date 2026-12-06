@@ -128,6 +128,34 @@ docker compose --env-file "$SCRIPT_DIR/default-creds.env" config --quiet
 
 echo
 echo "-------------------------------------------------------"
+echo "Configuring dashboard systemd service..."
+echo "-------------------------------------------------------"
+
+DASHBOARD_DIR="$(realpath "$SCRIPT_DIR/../server")"
+NODE_BIN="$(command -v node)"
+
+cat > /etc/systemd/system/mycloud-dashboard.service <<EOF
+[Unit]
+Description=MyCloud Node.js Dashboard
+After=network.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=$DASHBOARD_DIR
+Environment=HOST=0.0.0.0
+ExecStart=$NODE_BIN $DASHBOARD_DIR/server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable mycloud-dashboard.service
+
+echo
+echo "-------------------------------------------------------"
 echo "Starting project services..."
 echo "-------------------------------------------------------"
 
