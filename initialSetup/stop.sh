@@ -11,8 +11,6 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# Specify the environment file used by Docker Compose.
-export COMPOSE_ENV_FILES="$SCRIPT_DIR/default-creds.env"
 
 DASHBOARD_SERVICE="mycloud-dashboard.service"
 
