@@ -665,6 +665,23 @@ const server = http.createServer(async (req, res) => {
                     pendingUsernames.delete(usernameKey);
                 }
 
+                // Automatically log in newly registered users
+                if (req.url === "/api/register") {
+                    const token = createSession(username, "user");
+
+                    res.writeHead(201, {
+                        "Content-Type": "application/json",
+                        "Set-Cookie": `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`
+                    });
+
+                    res.end(JSON.stringify({
+                        message: "User account created successfully.",
+                        username: username
+                    }));
+
+                    return;
+                }
+
                 // Send successful account creation response
                 res.writeHead(201, {
                     "Content-Type": "application/json"

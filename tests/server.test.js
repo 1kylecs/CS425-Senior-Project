@@ -647,18 +647,43 @@ test("Registration does not grant an administrator session", async () => {
 
         assert.equal(response.status, 201);
         assert.equal(result.username, "testuser");
-        assert.equal(response.headers.get("set-cookie"), null);
 
-        const currentAccount = await fsPromise.readFile(
-            testAccountFile, "utf8"
-        );
+        const cookie = response.headers.get("set-cookie");
+        assert.ok(cookie);
 
-        assert.equal(currentAccount, originalAccount);
+        const sessionCookie = cookie.split(";")[0];
+
+        try {
+            const accountResponse = await fetch(`${baseURL}/api/me`, {
+                headers: {
+                    Cookie: sessionCookie
+                }
+            });
+
+            const account = await accountResponse.json();
+
+            assert.equal(accountResponse.status, 200);
+            assert.equal(account.username, "testuser");
+            assert.equal(account.role, "user");
+
+            const currentAccount = await fsPromise.readFile(
+                testAccountFile, "utf8"
+            );
+
+            assert.equal(currentAccount, originalAccount);
+        } finally {
+            await fetch(`${baseURL}/api/logout`, {
+                method: "POST",
+                headers: {
+                    Cookie: sessionCookie
+                }
+            });
+        }
     });
 });
 
-// Test that registration does not automatically log in users
-test("Successful registration does not create a login session", async () => {
+// Test that registration automatically logs in regular users
+test("Successful registration creates a regular user session", async () => {
     await withRegistrationServer(true, async (baseURL, headers) => {
         const response = await fetch(`${baseURL}/api/register`, {
             method: "POST",
@@ -670,9 +695,129 @@ test("Successful registration does not create a login session", async () => {
         });
 
         assert.equal(response.status, 201);
+
+        const cookie = response.headers.get("set-cookie");
+        assert.ok(cookie);
+
+        const sessionCookie = cookie.split(";")[0];
+
+        try {
+            const accountResponse = await fetch(`${baseURL}/api/me`, {
+                headers: {
+                    Cookie: sessionCookie
+                }
+            });
+
+            const account = await accountResponse.json();
+
+            assert.equal(accountResponse.status, 200);
+            assert.equal(account.username, "testuser");
+            assert.equal(account.role, "user");
+        } finally {
+            await fetch(`${baseURL}/api/logout`, {
+                method: "POST",
+                headers: {
+                    Cookie: sessionCookie
+                }
+            });
+        }
+    });
+});
+
+// Test dashboard access immediately after registration
+test("Newly registered users can access the dashboard", async () => {
+    await withRegistrationServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/register`, {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({
+                username: "testuser",
+                password: "Testpassword123!"
+            })
+        });
+
+        assert.equal(response.status, 201);
+
+        const cookie = response.headers.get("set-cookie");
+        assert.ok(cookie);
+
+        const sessionCookie = cookie.split(";")[0];
+
+        try {
+            const dashboardResponse = await fetch(`${baseURL}/dashboard`, {
+                headers: {
+                    Cookie: sessionCookie
+                },
+                redirect: "manual"
+            });
+
+            assert.equal(dashboardResponse.status, 200);
+        } finally {
+            await fetch(`${baseURL}/api/logout`, {
+                method: "POST",
+                headers: {
+                    Cookie: sessionCookie
+                }
+            });
+        }
+    });
+});
+
+// Test that unsuccessful registration does not authenticate users
+test("Failed registration does not create a login session", async () => {
+    await withRegistrationServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/register`, {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({
+                username: "testuser",
+                password: "weak"
+            })
+        });
+
+        assert.equal(response.status, 400);
         assert.equal(response.headers.get("set-cookie"), null);
 
         const accountResponse = await fetch(`${baseURL}/api/me`);
+
+        assert.equal(accountResponse.status, 401);
+        assert.equal(await userExists("testuser"), false);
+    });
+});
+
+// Test logout after automatic registration login
+test("Logout invalidates the registration session", async () => {
+    await withRegistrationServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/register`, {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({
+                username: "testuser",
+                password: "Testpassword123!"
+            })
+        });
+
+        assert.equal(response.status, 201);
+
+        const cookie = response.headers.get("set-cookie");
+        assert.ok(cookie);
+
+        const sessionCookie = cookie.split(";")[0];
+
+        const logoutResponse = await fetch(`${baseURL}/api/logout`, {
+            method: "POST",
+            headers: {
+                Cookie: sessionCookie
+            }
+        });
+
+        assert.equal(logoutResponse.status, 200);
+
+        const accountResponse = await fetch(`${baseURL}/api/me`, {
+            headers: {
+                Cookie: sessionCookie
+            }
+        });
 
         assert.equal(accountResponse.status, 401);
     });
