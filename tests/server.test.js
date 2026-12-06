@@ -138,185 +138,22 @@ async function withRegistrationServer(adminExists, callback) {
     }
 }
 
-// Test successful regular user account creation
-test("Authenticated administrators can create regular users", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "testuser",
-                password: "Testpassword123!"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 201);
-        assert.equal(result.message, "User account created successfully.");
-        assert.equal(result.username, "testuser");
-    });
-});
-
-// Test unauthenticated account creation requests
-test("Unauthenticated users cannot create regular users", async () => {
-    await withTestServer(false, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "testuser",
-                password: "Testpassword123!"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 401);
-        assert.equal(result.error, "Not authenticated");
-    });
-});
-
-// Test missing username
-test("Rejects user creation requests with missing username", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                password: "Testpassword123!"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 400);
-        assert.equal(result.code, "ERR_014");
-    });
-});
-
-// Test missing password
-test("Rejects user creation requests with missing password", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "testuser"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 400);
-        assert.equal(result.code, "ERR_014");
-    });
-});
-
-// Test invalid username
-test("Rejects user creation requests with invalid usernames", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "invalid username@*",
-                password: "Testpassword123!"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 400);
-        assert.equal(result.code, "ERR_006");
-    });
-});
-
-// Test weak password
-test("Rejects user creation requests with weak passwords", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "testuser",
-                password: "abc"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 400);
-        assert.equal(result.code, "ERR_011");
-    });
-});
-
-// Test malformed JSON
-test("Rejects malformed JSON user creation requests", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: '{"username":'
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 400);
-        assert.equal(result.code, "ERR_015");
-    });
-});
-
-// Test incorrect content type
-test("Rejects user creation requests with incorrect content type", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: {
-                ...headers,
-                "Content-Type": "text/plain"
-            },
-            body: "Invalid request"
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 415);
-        assert.equal(
-            result.error,
-            "Content-Type must be application/json."
-        );
-    });
-});
-
-// Test oversized request body
-test("Rejects oversized user creation requests", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "testuser",
-                password: "A".repeat(20000) + "a!"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 413);
-        assert.equal(result.error, "Request body is too large.");
-    });
-});
-
-// Test unauthorized access to the account creation page
-test("Unauthenticated users cannot access the user creation page", async () => {
-    await withTestServer(false, async (baseURL) => {
-        const response = await fetch(`${baseURL}/create-user`, {
+// Test unauthenticated access to the registration page
+test("Unauthenticated users can access the registration page", async () => {
+    await withRegistrationServer(true, async (baseURL) => {
+        const response = await fetch(`${baseURL}/register`, {
             redirect: "manual"
         });
 
-        assert.equal(response.status, 302);
-        assert.equal(response.headers.get("location"), "/login");
+        const content = await response.text();
+
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("content-type"), "text/html");
+
+        assert.ok(content.includes('id="register-form"'));
+        assert.ok(content.includes('action="/api/register"'));
+        assert.ok(content.includes('href="/register.css"'));
+        assert.ok(content.includes('src="/register.js"'));
     });
 });
 
@@ -384,55 +221,6 @@ test("Unauthenticated users cannot access the dashboard", async () => {
         assert.equal(response.status, 302);
         assert.equal(response.headers.get("location"), "/login");
     });
-});
-
-// Test administrator access to the user creation page
-test("Administrators can access the user creation page", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/create-user`, {
-            headers: headers,
-            redirect: "manual"
-        });
-
-        assert.equal(response.status, 200);
-    });
-});
-
-// Test regular user access to the user creation page
-test("Regular users cannot access the user creation page", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/create-user`, {
-            headers: headers,
-            redirect: "manual"
-        });
-
-        const result = await response.text();
-
-        assert.equal(response.status, 403);
-        assert.equal(result, "Administrator privileges are required.");
-    }, "user");
-});
-
-// Test regular user access to the account creation endpoint
-test("Regular users cannot create accounts through the admin endpoint", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "anotheruser",
-                password: "Testpassword123!"
-            })
-        });
-
-        const result = await response.json();
-
-        assert.equal(response.status, 403);
-        assert.equal(
-            result.error,
-            "Administrator privileges are required."
-        );
-    }, "user");
 });
 
 // Test registration before administrator setup
@@ -823,28 +611,6 @@ test("Logout invalidates the registration session", async () => {
     });
 });
 
-// Test local storage for administrator-created accounts
-test("Administrator-created accounts are stored locally", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
-        const response = await fetch(`${baseURL}/api/users`, {
-            method: "POST",
-            headers: headers,
-            body: JSON.stringify({
-                username: "testuser",
-                password: "Testpassword123!"
-            })
-        });
-
-        assert.equal(response.status, 201);
-        assert.equal(await userExists("testuser"), true);
-
-        assert.equal(
-            await verifyUser("testuser", "Testpassword123!"),
-            true
-        );
-    });
-});
-
 // Test local storage for self-registered accounts
 test("Self-registered accounts are stored locally", async () => {
     await withRegistrationServer(true, async (baseURL, headers) => {
@@ -950,46 +716,6 @@ test("Rejects registration using the administrator username", async () => {
         assert.equal(response.status, 409);
         assert.equal(result.code, "ERR_018");
         assert.equal(await userExists("testadmin"), false);
-    });
-});
-
-// Test duplicate usernames across account creation endpoints
-test("Prevents duplicate accounts across both creation endpoints", async () => {
-    await withRegistrationServer(true, async (baseURL, headers) => {
-        const token = createSession("testadmin", "admin");
-
-        try {
-            const firstResponse = await fetch(`${baseURL}/api/users`, {
-                method: "POST",
-                headers: {
-                    ...headers,
-                    Cookie: `session=${token}`
-                },
-                body: JSON.stringify({
-                    username: "testuser",
-                    password: "Testpassword123!"
-                })
-            });
-
-            assert.equal(firstResponse.status, 201);
-
-            const secondResponse = await fetch(`${baseURL}/api/register`, {
-                method: "POST",
-                headers: headers,
-                body: JSON.stringify({
-                    username: "testuser",
-                    password: "Anotherpassword123!"
-                })
-            });
-
-            const result = await secondResponse.json();
-
-            assert.equal(secondResponse.status, 409);
-            assert.equal(result.code, "ERR_018");
-
-        } finally {
-            deleteSession(token);
-        }
     });
 });
 
@@ -1333,31 +1059,6 @@ test("Regular user login cannot grant administrator privileges", async () => {
             });
 
             assert.equal(dashboardResponse.status, 200);
-
-            // Verify administrator page is restricted
-            const pageResponse = await fetch(`${baseURL}/create-user`, {
-                headers: {
-                    Cookie: sessionCookie
-                },
-                redirect: "manual"
-            });
-
-            assert.equal(pageResponse.status, 403);
-
-            // Verify administrator API is restricted
-            const createResponse = await fetch(`${baseURL}/api/users`, {
-                method: "POST",
-                headers: {
-                    ...headers,
-                    Cookie: sessionCookie
-                },
-                body: JSON.stringify({
-                    username: "anotheruser",
-                    password: "Testpassword123!"
-                })
-            });
-
-            assert.equal(createResponse.status, 403);
 
         } finally {
             await fetch(`${baseURL}/api/logout`, {

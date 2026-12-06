@@ -72,3 +72,32 @@ body {
     margin-bottom: 0;
     color: red;
 }
+
+/*registration section*/
+.register-section {
+    margin-top: 20px;
+    padding-top: 15px;
+    border-top: 1px solid lightgray;
+    text-align: center;
+}
+
+.register-section p {
+    font-size: 14px;
+}
+
+/*create account button*/
+#register-button {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    background-color: lightblue;
+    color: white;
+    border-radius: 5px;
+    font-size: 16px;
+    text-decoration: none;
+    box-sizing: border-box;
+}
+
+#register-button:hover {
+    background-color: royalblue;
+}

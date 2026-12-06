@@ -78,8 +78,7 @@ main > p {
 }
 
 /*dashboard navigation buttons*/
-#files-link,
-#create-user-button {
+#files-link {
     display: inline-block;
     background-color: lightblue;
     color: white;
@@ -89,14 +88,8 @@ main > p {
     margin-top: 10px;
 }
 
-#files-link:hover,
-#create-user-button:hover {
+#files-link:hover {
     background-color: royalblue;
-}
-
-/*create user account button*/
-#create-user-button {
-    margin-top: 20px;
 }
 
 /*small screens*/

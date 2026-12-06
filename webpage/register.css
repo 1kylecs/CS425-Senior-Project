@@ -44,36 +44,36 @@ main {
 }
 
 /*create user account card*/
-.create-user-card {
+.register-card {
     background-color: white;
     padding: 30px;
     border-radius: 10px;
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 
-.create-user-card h2 {
+.register-card h2 {
     margin-top: 0;
     font-size: 28px;
 }
 
-.create-user-card > p {
+.register-card > p {
     color: gray;
     line-height: 1.5;
     margin-bottom: 25px;
 }
 
 /*account creation form*/
-#create-user-form {
+#register-form {
     display: flex;
     flex-direction: column;
 }
 
-#create-user-form label {
+#register-form label {
     font-weight: bold;
     margin-bottom: 8px;
 }
 
-#create-user-form input {
+#register-form input {
     padding: 12px;
     font-size: 16px;
     border: 1px solid gray;
@@ -132,7 +132,7 @@ main {
         margin-top: 25px;
     }
 
-    .create-user-card {
+    .register-card {
         padding: 20px;
     }
 }

@@ -442,41 +442,8 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // Handle regular Nextcloud user creation and self-registration
-    if (req.method === "POST" &&
-        (req.url === "/api/users" || req.url === "/api/register")) {
-
-        // Require administrator privileges for admin-created accounts
-        if (req.url === "/api/users") {
-            const token = getSessionToken(req);
-            const session = getSession(token);
-
-            // Verify that the user is authenticated
-            if (!session) {
-                res.writeHead(401, {
-                    "Content-Type": "application/json"
-                });
-
-                res.end(JSON.stringify({
-                    error: "Not authenticated"
-                }));
-
-                return;
-            }
-
-            // Verify that the user is an administrator
-            if (session.role !== "admin") {
-                res.writeHead(403, {
-                    "Content-Type": "application/json"
-                });
-
-                res.end(JSON.stringify({
-                    error: "Administrator privileges are required."
-                }));
-
-                return;
-            }
-        }
+    // Handle regular user registration
+    if (req.method === "POST" && req.url === "/api/register") {
 
         // Require JSON content for user creation requests
         const contentType = req.headers["content-type"] || "";
@@ -548,18 +515,16 @@ const server = http.createServer(async (req, res) => {
                 const { username, password } = JSON.parse(body) ?? {};
 
                 // Only allow self-registration after administrator setup
-                if (req.url === "/api/register") {
-                    if (setupInProgress || !(await administratorExists())) {
-                        res.writeHead(403, {
-                            "Content-Type": "application/json"
-                        });
+                if (setupInProgress || !(await administratorExists())) {
+                    res.writeHead(403, {
+                        "Content-Type": "application/json"
+                    });
 
-                        res.end(JSON.stringify({
-                            error: "Administrator setup must be completed before registration."
-                        }));
+                    res.end(JSON.stringify({
+                        error: "Administrator setup must be completed before registration."
+                    }));
 
-                        return;
-                    }
+                    return;
                 }
 
                 // Check that valid credentials were provided
@@ -666,25 +631,11 @@ const server = http.createServer(async (req, res) => {
                 }
 
                 // Automatically log in newly registered users
-                if (req.url === "/api/register") {
-                    const token = createSession(username, "user");
+                const token = createSession(username, "user");
 
-                    res.writeHead(201, {
-                        "Content-Type": "application/json",
-                        "Set-Cookie": `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`
-                    });
-
-                    res.end(JSON.stringify({
-                        message: "User account created successfully.",
-                        username: username
-                    }));
-
-                    return;
-                }
-
-                // Send successful account creation response
                 res.writeHead(201, {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Set-Cookie": `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`
                 });
 
                 res.end(JSON.stringify({
@@ -753,14 +704,13 @@ const server = http.createServer(async (req, res) => {
         "/dashboard": "dashboard.html",
         "/dashboard.css": "dashboard.css",
         "/dashboard.js": "dashboard.js",
-        "/create-user": "createUser.html",
-        "/createUser.css": "createUser.css",
-        "/createUser.js": "createUser.js"
+        "/register": "register.html",
+        "/register.css": "register.css",
+        "/register.js": "register.js"
     };
 
-    // Only allow authenticated users to access protected pages
-    if (req.method === "GET" &&
-        (req.url === "/dashboard" || req.url === "/create-user")) {
+    // Only allow authenticated users to access the dashboard
+    if (req.method === "GET" && req.url === "/dashboard") {
         const token = getSessionToken(req);
         const session = getSession(token);
 
@@ -771,17 +721,6 @@ const server = http.createServer(async (req, res) => {
             });
 
             res.end();
-
-            return;
-        }
-
-        // Prevent regular users from accessing administrator pages
-        if (req.url === "/create-user" && session.role !== "admin") {
-            res.writeHead(403, {
-                "Content-Type": "text/plain"
-            });
-
-            res.end("Administrator privileges are required.");
 
             return;
         }

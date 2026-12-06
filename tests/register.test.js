@@ -6,8 +6,8 @@ const vm = require("node:vm");
 
 const { validateAccount } = require("../webpage/setupWizard/validation");
 
-// Helper function for testing the user creation page
-function setupCreateUser(fetchFunction) {
+// Helper function for testing the registration page
+function setupRegister(fetchFunction) {
     const elements = {};
 
     // Simulate HTML elements
@@ -22,12 +22,6 @@ function setupCreateUser(fetchFunction) {
                 addEventListener(event, callback) {
                     this[event] = callback;
                 },
-
-                reset() {
-                    getElement("username").value = "";
-                    getElement("password").value = "";
-                    getElement("confirm-password").value = "";
-                }
             };
         }
 
@@ -39,13 +33,18 @@ function setupCreateUser(fetchFunction) {
         document: {
             getElementById: getElement
         },
+        window: {
+            location: {
+                href: ""
+            }
+        },
         validateAccount: validateAccount,
         fetch: fetchFunction
     };
 
-    // Load the user creation script
+    // Load the registration script
     const scriptPath = path.join(
-        __dirname, "../webpage/createUser.js"
+        __dirname, "../webpage/register.js"
     );
 
     const script = fs.readFileSync(scriptPath, "utf8");
@@ -59,17 +58,18 @@ function setupCreateUser(fetchFunction) {
 
     return {
         getElement,
-        submit: () => getElement("create-user-form").submit({
+        window: context.window,
+        submit: () => getElement("register-form").submit({
             preventDefault() {}
         })
     };
 }
 
-// Test successful user account creation
-test("Successful user creation displays success message", async () => {
-    const { getElement, submit } = setupCreateUser(
+// Test successful user registration
+test("Successful registration redirects user to dashboard", async () => {
+    const { getElement, submit, window } = setupRegister(
         async (url, options) => {
-            assert.equal(url, "/api/users");
+            assert.equal(url, "/api/register");
             assert.equal(options.method, "POST");
             assert.equal(
                 options.headers["Content-Type"],
@@ -93,12 +93,7 @@ test("Successful user creation displays success message", async () => {
 
     await submit();
 
-    assert.equal(
-        getElement("status-message").textContent,
-        "User account created successfully."
-    );
-
-    assert.equal(getElement("status-message").className, "success");
+    assert.equal(window.location.href, "/dashboard");
     assert.equal(getElement("submit-button").disabled, false);
 });
 
@@ -106,7 +101,7 @@ test("Successful user creation displays success message", async () => {
 test("Missing username displays validation error", async () => {
     let requestSent = false;
 
-    const { getElement, submit } = setupCreateUser(async () => {
+    const { getElement, submit } = setupRegister(async () => {
         requestSent = true;
     });
 
@@ -127,7 +122,7 @@ test("Missing username displays validation error", async () => {
 test("Missing password displays validation error", async () => {
     let requestSent = false;
 
-    const { getElement, submit } = setupCreateUser(async () => {
+    const { getElement, submit } = setupRegister(async () => {
         requestSent = true;
     });
 
@@ -148,7 +143,7 @@ test("Missing password displays validation error", async () => {
 test("Weak password displays validation error", async () => {
     let requestSent = false;
 
-    const { getElement, submit } = setupCreateUser(async () => {
+    const { getElement, submit } = setupRegister(async () => {
         requestSent = true;
     });
 
@@ -170,7 +165,7 @@ test("Weak password displays validation error", async () => {
 test("Mismatched passwords display validation error", async () => {
     let requestSent = false;
 
-    const { getElement, submit } = setupCreateUser(async () => {
+    const { getElement, submit } = setupRegister(async () => {
         requestSent = true;
     });
 
@@ -188,8 +183,8 @@ test("Mismatched passwords display validation error", async () => {
 });
 
 // Test backend error response
-test("Backend account creation error is displayed", async () => {
-    const { getElement, submit } = setupCreateUser(async () => ({
+test("Backend registration error is displayed and prevents redirect", async () => {
+    const { getElement, submit, window } = setupRegister(async () => ({
         ok: false,
         json: async () => ({
             error: "This Nextcloud username already exists."
@@ -205,11 +200,12 @@ test("Backend account creation error is displayed", async () => {
 
     assert.equal(getElement("status-message").className, "error");
     assert.equal(getElement("submit-button").disabled, false);
+    assert.equal(window.location.href, "");
 });
 
 // Test network connection failure
-test("Network failure displays connection error", async () => {
-    const { getElement, submit } = setupCreateUser(async () => {
+test("Network failure displays connection error and prevents redirect", async () => {
+    const { getElement, submit, window } = setupRegister(async () => {
         throw new Error("Network failure");
     });
 
@@ -222,13 +218,14 @@ test("Network failure displays connection error", async () => {
 
     assert.equal(getElement("status-message").className, "error");
     assert.equal(getElement("submit-button").disabled, false);
+    assert.equal(window.location.href, "");
 });
 
 // Test submit button while request is processing
 test("Submit button is disabled during account creation", async () => {
     let resolveRequest;
 
-    const { getElement, submit } = setupCreateUser(() => {
+    const { getElement, submit } = setupRegister(() => {
         return new Promise(resolve => {
             resolveRequest = resolve;
         });
@@ -257,25 +254,9 @@ test("Submit button is disabled during account creation", async () => {
     assert.equal(getElement("submit-button").disabled, false);
 });
 
-// Test form reset after successful account creation
-test("Successful account creation clears the form", async () => {
-    const { getElement, submit } = setupCreateUser(async () => ({
-        ok: true,
-        json: async () => ({
-            message: "User account created successfully."
-        })
-    }));
-
-    await submit();
-
-    assert.equal(getElement("username").value, "");
-    assert.equal(getElement("password").value, "");
-    assert.equal(getElement("confirm-password").value, "");
-});
-
 // Test clearing previous status messages
 test("Editing the form clears previous error messages", async () => {
-    const { getElement, submit } = setupCreateUser(async () => ({
+    const { getElement, submit } = setupRegister(async () => ({
         ok: false,
         json: async () => ({
             error: "This Nextcloud username already exists."
@@ -288,7 +269,7 @@ test("Editing the form clears previous error messages", async () => {
 
     // Simulate editing the username
     getElement("username").value = "newuser";
-    getElement("create-user-form").input();
+    getElement("register-form").input();
 
     assert.equal(getElement("status-message").textContent, "");
     assert.equal(getElement("status-message").className, "");
