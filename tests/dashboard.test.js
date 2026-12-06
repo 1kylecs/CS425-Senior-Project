@@ -50,7 +50,8 @@ test("Dashboard displays admin username", async () => {
                 return {
                     ok: true,
                     json: async () => ({
-                        username: "testadmin"
+                        username: "testadmin",
+                        canControlServer: true
                     })
                 };
             }

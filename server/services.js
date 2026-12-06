@@ -86,6 +86,60 @@ function getLocalIPAddress() {
     return null;
 }
 
+//check whether an incoming connection belongs to the local network
+function isLocalConnection(remoteAddress) {
+    if (!remoteAddress) {
+        return false;
+    }
+
+    //normalize IPv4 addresses represented as IPv6
+    const ip = remoteAddress.replace(/^::ffff:/, "");
+
+    //allow connections from the Raspberry Pi itself
+    if (ip === "127.0.0.1" || ip === "::1") {
+        return true;
+    }
+
+    //reject unsupported or invalid addresses
+    if (!isIPv4(ip)) {
+        return false;
+    }
+
+    const interfaces = os.networkInterfaces();
+
+    for (const [name, addresses] of Object.entries(interfaces)) {
+        //only consider physical Wi-Fi and Ethernet interfaces
+        if (!name.startsWith("eth") &&
+            !name.startsWith("en") &&
+            !name.startsWith("wl")) {
+            continue;
+        }
+
+        for (const address of addresses) {
+            if (address.family !== "IPv4" || address.internal) {
+                continue;
+            }
+
+            const ipParts = ip.split(".").map(Number);
+            const localParts = address.address.split(".").map(Number);
+            const maskParts = address.netmask.split(".").map(Number);
+
+            //compare the network portion of both IP addresses
+            const sameNetwork = ipParts.every((part, index) => {
+                return (part & maskParts[index]) ===
+                    (localParts[index] & maskParts[index]);
+            });
+
+            if (sameNetwork) {
+                return true;
+            }
+        }
+    }
+
+    //deny connections that do not belong to a local subnet
+    return false;
+}
+
 //retrieve all server diagnostics
 async function getServerDiagnostics() {
     const nextcloud = await getContainerDiagnostics("nextcloud");
@@ -202,6 +256,7 @@ module.exports = {
     getContainerDiagnostics,
     getNodeDiagnostics,
     getLocalIPAddress,
+    isLocalConnection,
     getServerDiagnostics,
     startServer,
     stopServer,

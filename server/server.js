@@ -35,7 +35,8 @@ const {
     restartServer,
     getTailscaleStatus,
     getStorageStatus,
-    getServerDiagnostics
+    getServerDiagnostics,
+    isLocalConnection
 } = require("./services");
 
 
@@ -434,7 +435,8 @@ const server = http.createServer(async (req, res) => {
         });
 
         res.end(JSON.stringify({
-            username: session.username
+            username: session.username,
+            canControlServer: isLocalConnection(req.socket.remoteAddress)
         }));
 
         return;
@@ -501,6 +503,19 @@ const server = http.createServer(async (req, res) => {
 
             res.end(JSON.stringify({
                 error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        //only allow server controls from the local network
+        if (!isLocalConnection(req.socket.remoteAddress)) {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Server controls are only available on the local network."
             }));
 
             return;

@@ -43,6 +43,9 @@ const nodeUptime = document.getElementById("node-uptime");
 const localIP = document.getElementById("local-ip");
 const diagnosticsMessage = document.getElementById("diagnostics-message");
 
+//default server control to false until permissions are confirmed
+let canControlServer = false;
+
 //update the displayed server status and available buttons
 function updateServerStatus(status) {
     serverStatus.classList.remove("online", "offline", "pending");
@@ -69,6 +72,16 @@ function updateServerStatus(status) {
         startButton.disabled = true;
         stopButton.disabled = true;
         restartButton.disabled = true;
+    }
+
+    //disable server controls for remote connections
+    if (!canControlServer) {
+        startButton.disabled = true;
+        stopButton.disabled = true;
+        restartButton.disabled = true;
+
+        serverMessage.textContent =
+            "Server controls are only available on the local network.";
     }
 }
 
@@ -97,6 +110,10 @@ async function loadServerStatus() {
 
 //send a server control req to the backend, use action to select which
 async function controlServer(action) {
+
+    if (!canControlServer) {
+        return;
+    }
     //disable the buttons while running
     startButton.disabled = true;
     stopButton.disabled = true;
@@ -382,6 +399,8 @@ async function loadDashboard() {
 
         //display admin username
         usernameDisplay.textContent = data.username;
+
+        canControlServer = data.canControlServer === true;
 
         //retrieve current nextcloud and tailscale server status
         await loadServerStatus();
