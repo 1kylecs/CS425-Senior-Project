@@ -69,9 +69,9 @@ main > p {
 
 /*dashboard card*/
 .dashboard-grid {
-    align-items: start;
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
     gap: 20px;
 }
 
@@ -109,11 +109,6 @@ main > p {
 #files-link:hover,
 #create-user-button:hover {
     background-color: var(--primary-hover);
-}
-
-/*create user account button*/
-#create-user-button {
-    margin-top: 20px;
 }
 
 /*server controls*/
@@ -191,6 +186,10 @@ main > p {
     main{
         margin-top: 25px;
     }
+
+    .dashboard-grid {
+        grid-template-columns: 1fr;
+}
 }
 
 /*remote access status*/
@@ -377,7 +376,7 @@ main > p {
     gap: 10px;
     font-size: 13px;
     margin: 12px 0;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .storage-capacity {
@@ -430,7 +429,7 @@ main > p {
 .diagnostic-service p {
     margin: 0;
     font-size: 13px;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 .diagnostic-service > span {
@@ -452,10 +451,43 @@ main > p {
     gap: 10px;
     margin-top: 16px;
     font-size: 13px;
-    color: var(--text-muted);
+    color: var(--text-secondary);
 }
 
 #diagnostics-message {
     font-size: 13px;
     margin-top: 10px;
+}
+
+/*Tailscale authentication*/
+#tailscale-setup-button,
+#tailscale-auth-link {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 12px;
+    background-color: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: bold;
+    text-align: center;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+#tailscale-auth-link:not([hidden]) {
+    display: block;
+}
+
+#tailscale-setup-button:hover:not(:disabled),
+#tailscale-auth-link:hover {
+    background-color: var(--primary-hover);
+}
+
+#tailscale-setup-button:disabled {
+    background-color: var(--border-color);
+    color: var(--text-secondary);
+    cursor: not-allowed;
 }
