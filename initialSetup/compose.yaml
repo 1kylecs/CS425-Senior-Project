@@ -6,7 +6,10 @@ services:
     restart: unless-stopped
 
     ports:
-      - "8080:80"
+      - "127.0.0.1:8080:80"
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
     environment:
       SQLITE_DATABASE: nextcloud
@@ -24,19 +27,17 @@ services:
     container_name: tailscale
     restart: unless-stopped
 
-    # Starts the tailscale daemon to keep running, and waiting for auth
-    # otherwise it restarts after 1 minute, and falls into a boot loop
     entrypoint: ["tailscaled"]
-    command:
-        - "--tun=userspace-networking"
-        - "--statedir=/var/lib/tailscale"
-        - "--socket=/var/run/tailscale/tailscaled.sock"
 
+    command:
+      - "--tun=userspace-networking"
+      - "--statedir=/var/lib/tailscale"
+      - "--socket=/var/run/tailscale/tailscaled.sock"
 
     volumes:
       - tailscale_data:/var/lib/tailscale
 
-    network_mode: "service:nextcloud"
+    network_mode: "host"
 
 volumes:
   nextcloud_data:

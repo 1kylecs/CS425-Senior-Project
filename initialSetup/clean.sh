@@ -1,17 +1,47 @@
 #!/bin/bash
+
 set -euo pipefail
 
-# Require root permissions.
 if [[ $EUID -ne 0 ]]; then
     echo "Error: Run this script with sudo."
     exit 1
 fi
 
-echo "WARNING: This will delete ALL Docker containers,"
-echo "images, volumes, and unused networks on this machine."
-echo "All Nextcloud data and Tailscale login state will be lost."
-echo
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
+PURGE=false
+
+case "${1:-}" in
+    --purge)
+        PURGE=true
+        ;;
+    --help|-h)
+        echo "Usage: sudo $0 [--purge]"
+        echo
+        echo "Default: Delete Nextcloud data and Tailscale Serve routes."
+        echo "         Preserve Tailscale authentication and certificates."
+        echo "--purge: Also delete Tailscale authentication and certificates."
+        exit 0
+        ;;
+    "")
+        ;;
+    *)
+        echo "Error: Unknown argument: $1"
+        exit 1
+        ;;
+esac
+
+echo "WARNING: This will permanently delete all Nextcloud data."
+echo "All Tailscale Serve configurations will be removed."
+
+if [[ "$PURGE" == true ]]; then
+    echo "Tailscale authentication and certificates will also be deleted."
+else
+    echo "Tailscale authentication and certificates will be preserved."
+fi
+
+echo
 read -r -p "Type DELETE to continue: " CONFIRM
 
 if [[ "$CONFIRM" != "DELETE" ]]; then
@@ -19,40 +49,52 @@ if [[ "$CONFIRM" != "DELETE" ]]; then
     exit 0
 fi
 
-echo "Stopping and removing Docker containers..."
+# Identify persistent volumes before removing containers.
+NEXTCLOUD_VOLUME=$(docker inspect nextcloud \
+    --format '{{range .Mounts}}{{if eq .Destination "/var/www/html"}}{{.Name}}{{end}}{{end}}')
 
-# Remove all containers, including stopped ones.
-CONTAINERS=$(docker ps -aq)
-if [[ -n "$CONTAINERS" ]]; then
-    docker rm -f $CONTAINERS
+TAILSCALE_VOLUME=$(docker inspect tailscale \
+    --format '{{range .Mounts}}{{if eq .Destination "/var/lib/tailscale"}}{{.Name}}{{end}}{{end}}')
+
+if [[ -z "$NEXTCLOUD_VOLUME" || -z "$TAILSCALE_VOLUME" ]]; then
+    echo "Error: Could not identify persistent volumes."
+    exit 1
 fi
 
-echo "Removing Docker images..."
-
-# Remove all images.
-IMAGES=$(docker images -aq)
-if [[ -n "$IMAGES" ]]; then
-    docker rmi -f $IMAGES
+if [[ "$NEXTCLOUD_VOLUME" == "$TAILSCALE_VOLUME" ]]; then
+    echo "Error: Nextcloud and Tailscale share a volume."
+    exit 1
 fi
 
-echo "Removing Docker volumes..."
+# Ensure Tailscale is running before resetting its configuration.
+docker start tailscale >/dev/null
 
-# Remove all volumes, including Nextcloud and Tailscale data.
-VOLUMES=$(docker volume ls -q)
-if [[ -n "$VOLUMES" ]]; then
-    docker volume rm -f $VOLUMES
+echo "Removing Tailscale Serve configurations..."
+
+docker exec tailscale tailscale serve reset
+
+if [[ "$PURGE" == true ]]; then
+    echo "Logging out of Tailscale..."
+    docker exec tailscale tailscale logout
 fi
 
-echo "Removing unused Docker networks..."
+# Stop all project services.
+bash "$SCRIPT_DIR/stop.sh"
 
-# Remove unused custom networks and other unused resources.
-docker network prune -f
-docker system prune -af --volumes
+echo "Deleting Nextcloud data..."
+
+docker volume rm "$NEXTCLOUD_VOLUME"
+
+if [[ "$PURGE" == true ]]; then
+    echo "Deleting Tailscale state..."
+    docker volume rm "$TAILSCALE_VOLUME"
+fi
 
 echo
-echo "Docker cleanup complete!"
-echo "Docker Engine and Docker Compose are still installed."
+echo "Factory reset complete."
 
-echo
-echo "Disabling Node website"
-killall node
+if [[ "$PURGE" == false ]]; then
+    echo "Tailscale authentication and certificates preserved."
+fi
+
+echo "Run install.sh to reinstall and configure the project."
