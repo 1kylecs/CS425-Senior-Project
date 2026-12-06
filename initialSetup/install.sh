@@ -13,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 # Verify required project files before installing anything.
-for file in default-creds.env compose.yaml start.sh configure-nextcloud.sh; do
+for file in compose.yaml start.sh configure-nextcloud.sh; do
     if [[ ! -f "$SCRIPT_DIR/$file" ]]; then
         echo "Error: $file not found in $SCRIPT_DIR"
         exit 1
@@ -124,7 +124,35 @@ echo "Validating Docker Compose configuration..."
 echo "-------------------------------------------------------"
 
 # Verify Compose configuration and required environment variables.
-docker compose --env-file "$SCRIPT_DIR/default-creds.env" config --quiet
+docker compose config --quiet
+
+echo
+echo "-------------------------------------------------------"
+echo "Configuring dashboard systemd service..."
+echo "-------------------------------------------------------"
+
+DASHBOARD_DIR="$(realpath "$SCRIPT_DIR/../server")"
+NODE_BIN="$(command -v node)"
+
+cat > /etc/systemd/system/mycloud-dashboard.service <<EOF
+[Unit]
+Description=MyCloud Node.js Dashboard
+After=network.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=$DASHBOARD_DIR
+Environment=HOST=0.0.0.0
+ExecStart=$NODE_BIN $DASHBOARD_DIR/server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable mycloud-dashboard.service
 
 echo
 echo "-------------------------------------------------------"
