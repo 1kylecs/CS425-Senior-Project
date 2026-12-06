@@ -36,6 +36,7 @@ const {
     getTailscaleStatus,
     startTailscaleAuthentication,
     getTailscaleAuthentication,
+    configureTailscaleServe,
     getStorageStatus,
     getServerDiagnostics,
     isLocalConnection
@@ -539,8 +540,8 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        //prevent simultaneous server operations
-        if (serverOperationInProgress) {
+        //prevent simultaneous server and Tailscale operations
+        if (serverOperationInProgress || tailscaleSetupInProgress) {
             res.writeHead(409, {
                 "Content-Type": "application/json"
             });
@@ -594,10 +595,11 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    //initiate or retrieve Tailscale authentication
+    //handle Tailscale authentication and remote access configuration
     if (
         (req.method === "POST" && req.url === "/api/tailscale/setup") ||
-        (req.method === "GET" && req.url === "/api/tailscale/auth")
+        (req.method === "GET" && req.url === "/api/tailscale/auth") ||
+        (req.method === "POST" && req.url === "/api/tailscale/configure")
     ) {
         const token = getSessionToken(req);
         const session = getSession(token);
@@ -663,14 +665,25 @@ const server = http.createServer(async (req, res) => {
         tailscaleSetupInProgress = true;
 
         try {
-            const result = await startTailscaleAuthentication();
+            if (req.url === "/api/tailscale/configure") {
+                await configureTailscaleServe();
 
-            res.writeHead(200);
-            res.end(JSON.stringify(result));
+                res.writeHead(200);
+                res.end(JSON.stringify({
+                    success: true
+                }));
+            } else {
+                const result = await startTailscaleAuthentication();
+
+                res.writeHead(200);
+                res.end(JSON.stringify(result));
+            }
         } catch (error) {
             res.writeHead(500);
             res.end(JSON.stringify({
-                error: "Unable to initiate Tailscale authentication."
+                error: req.url === "/api/tailscale/configure"
+                    ? "Unable to configure remote access."
+                    : "Unable to initiate Tailscale authentication."
             }));
         } finally {
             tailscaleSetupInProgress = false;
@@ -1007,6 +1020,33 @@ const server = http.createServer(async (req, res) => {
         "/createUser.css": "createUser.css",
         "/createUser.js": "createUser.js"
     };
+
+    //redirect to setup if no administrator account exists
+    if (req.method === "GET" &&
+        (req.url === "/login" ||
+            req.url === "/dashboard" ||
+            req.url === "/create-user")) {
+        try {
+            const accountExists = await administratorExists();
+
+            if (!accountExists) {
+                res.writeHead(302, {
+                    "Location": "/"
+                });
+
+                res.end();
+
+                return;
+            }
+        } catch (error) {
+            console.error("Could not check admin account", error);
+
+            res.writeHead(500);
+            res.end("Could not determine server setup status");
+
+            return;
+        }
+    }
 
     //only allow authenticated admins to access dashboard
     if (req.method === "GET" &&

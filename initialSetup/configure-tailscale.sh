@@ -188,7 +188,7 @@ configure_serve() {
             break
         fi
 
-        read -r -p "Resolve the issue above and press Enter to retry..."
+        sleep 3
     done
 
     echo "Error: Could not configure Tailscale Serve."

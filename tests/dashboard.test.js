@@ -70,8 +70,9 @@ test("Dashboard displays admin username", async () => {
                     ok: true,
                     json: async () => ({
                         connected: true,
+                        serveConfigured: true,
                         ip: "100.64.0.1",
-                        remoteUrl: "http://100.64.0.1:3000",
+                        remoteUrl: "https://mycloud.example.ts.net",
                         devices: []
                     })
                 };
@@ -132,7 +133,7 @@ test("Dashboard displays admin username", async () => {
     //verify the admin info is displayed
     assert.equal(getElement("username").textContent, "testadmin");
     assert.equal(getElement("server-status").textContent, "● Online");
-    assert.equal(elements["tailscale-status"].textContent, "● Server VPN Connected");
+    assert.equal(elements["tailscale-status"].textContent, "● Remote Access Ready");
 
     assert.equal(getElement("start-button").disabled, true);
     assert.equal(getElement("stop-button").disabled, false);

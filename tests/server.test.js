@@ -326,3 +326,42 @@ test("Loopback connections cannot initiate Tailscale setup", async () => {
         );
     });
 });
+
+//reject unauthenticated remote access configuration requests
+test("Unauthenticated users cannot configure Tailscale Serve", async () => {
+    await withTestServer(false, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/configure`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 401);
+        assert.equal(result.error, "Unauthorized");
+    });
+});
+
+//reject remote access configuration requests through loopback
+test("Loopback connections cannot configure Tailscale Serve", async () => {
+    await withTestServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/configure`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            result.error,
+            "VPN setup requires a local network connection."
+        );
+    });
+});

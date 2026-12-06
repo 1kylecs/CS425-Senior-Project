@@ -235,16 +235,13 @@ async function checkTailscaleAuthentication(attempt = 0) {
 
         //authentication completed successfully
         if (data.backendState === "Running") {
-            tailscaleAuthenticationPending = false;
-            tailscaleAuthLink.hidden = true;
+            await configureRemoteAccessServe();
 
-            tailscaleSetupMessage.textContent =
-                "Tailscale authentication successful.";
+            tailscaleAuthenticationPending = false;
 
             await loadTailscaleStatus();
             return;
         }
-
         //display the authentication link
         if (data.authUrl) {
             const url = new URL(data.authUrl);
@@ -277,6 +274,36 @@ async function checkTailscaleAuthentication(attempt = 0) {
         tailscaleAuthLink.hidden = true;
         tailscaleSetupMessage.textContent = error.message;
     }
+}
+
+//configure secure remote access after authentication
+async function configureRemoteAccessServe() {
+    tailscaleAuthLink.hidden = true;
+
+    tailscaleSetupMessage.textContent =
+        "Configuring secure remote access...";
+
+    const response = await fetch("/api/tailscale/configure", {
+        method: "POST",
+        headers: {
+            "X-Server-Control": "true"
+        }
+    });
+
+    if (response.status === 401) {
+        window.location.href = "/login";
+        throw new Error("Session expired.");
+    }
+
+    const data = await response.json();
+
+    if (!response.ok) {
+        throw new Error(data.error ||
+            "Unable to configure remote access.");
+    }
+
+    tailscaleSetupMessage.textContent =
+        "Remote access configuration completed.";
 }
 
 //initiate Tailscale authentication from the dashboard
@@ -312,9 +339,9 @@ async function configureRemoteAccess() {
         }
 
         if (data.alreadyConnected) {
+            await configureRemoteAccessServe();
+
             tailscaleAuthenticationPending = false;
-            tailscaleSetupMessage.textContent =
-                "Tailscale is already connected.";
 
             await loadTailscaleStatus();
             return;
@@ -348,21 +375,30 @@ async function loadTailscaleStatus() {
 
         const data = await response.json();
 
-        tailscaleStatus.textContent = data.connected
-            ? "● Server VPN Connected"
-            : "● Server VPN Disconnected";
+        //connection status message
+        if (data.connected && data.serveConfigured) {
+            tailscaleStatus.textContent = "● Remote Access Ready";
+        } else if (data.connected) {
+            tailscaleStatus.textContent =
+                "● VPN Connected - Configuration Required";
+        } else {
+            tailscaleStatus.textContent = "● Server VPN Disconnected";
+        }
 
-        //only allow local administrators to initiate authentication
+        //allow local administrators to configure incomplete remote access, dont hide button before configuration is done
         tailscaleSetupSection.hidden =
             !canControlServer ||
-            (data.connected && !tailscaleAuthenticationPending);
+            (data.connected && data.serveConfigured &&
+                !tailscaleAuthenticationPending);
 
         tailscaleSetupButton.disabled =
             !canControlServer || tailscaleAuthenticationPending;
 
         //dynamically toggle status color based on online class
-        tailscaleStatus.classList.toggle("online", data.connected);
-        tailscaleStatus.classList.toggle("offline", !data.connected);
+        const remoteAccessReady = data.connected && data.serveConfigured;
+
+        tailscaleStatus.classList.toggle("online", remoteAccessReady);
+        tailscaleStatus.classList.toggle("offline", !remoteAccessReady);
 
         remoteIp.textContent = data.ip || "Unavailable";
         remoteUrl.value = data.remoteUrl || "Remote access unavailable";

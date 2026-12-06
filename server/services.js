@@ -3,6 +3,7 @@
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { isIPv4 } = require("node:net");
+const path = require("node:path");
 
 const os = require("node:os");
 
@@ -95,9 +96,9 @@ function isLocalConnection(remoteAddress) {
     //normalize IPv4 addresses represented as IPv6
     const ip = remoteAddress.replace(/^::ffff:/, "");
 
-    //allow connections from the Raspberry Pi itself
-    if (ip === "127.0.0.1" || ip === "::1") {
-        return true;
+    //reject loopback connections because remote proxy requests may appear to originate from localhost
+    if (ip.startsWith("127.") || ip === "::1") {
+        return false;
     }
 
     //reject unsupported or invalid addresses
@@ -210,6 +211,41 @@ async function getTailscaleStatus() {
     const ip = data.TailscaleIPs?.find(isIPv4) || null;
     const backendState = data.BackendState || "Unknown";
 
+    //retrieve the Tailscale DNS hostname and remove the trailing period
+    const hostname = data.Self?.DNSName?.replace(/\.$/, "") || null;
+
+    //check whether secure remote access has been configured
+    let serveConfigured = false;
+
+    if (connected && hostname) {
+        try {
+            const serveOutput = await runDockerCommand([
+                "exec",
+                "tailscale",
+                "tailscale",
+                "serve",
+                "status",
+                "--json"
+            ]);
+
+            const serveConfig = JSON.parse(serveOutput);
+
+            //verify that both HTTPS routes are configured
+            const dashboardProxy =
+                serveConfig.Web?.[`${hostname}:443`]?.Handlers?.["/"]?.Proxy;
+
+            const nextcloudProxy =
+                serveConfig.Web?.[`${hostname}:8080`]?.Handlers?.["/"]?.Proxy;
+
+            serveConfigured =
+                dashboardProxy === "http://127.0.0.1:3000" &&
+                nextcloudProxy === "http://127.0.0.1:8080";
+
+        } catch (error) {
+            console.error("Unable to retrieve Tailscale Serve configuration.");
+        }
+    }
+
     //retrieve visible devices connected to the vpn
     const devices = Object.values(data.Peer || {}).map(device => ({
         name: device.HostName || "Unknown Device",
@@ -222,19 +258,29 @@ async function getTailscaleStatus() {
         connected: connected,
         backendState: backendState,
         ip: ip,
-        remoteUrl: connected && ip ? `http://${ip}:3000` : null,
+        serveConfigured: serveConfigured, //determine whether or not configure remote access should be visible
+        remoteUrl: connected && serveConfigured
+            ? `https://${hostname}`
+            : null,
         devices: devices
     };
 }
 
 //initiate Tailscale authentication
 async function startTailscaleAuthentication() {
-    const status = await getTailscaleStatus();
+    const status = await getTailscaleAuthentication();
 
     //avoid reauthentication if already connected
     if (status.backendState === "Running") {
         return {
             alreadyConnected: true
+        };
+    }
+
+    //reuse an existing pending authentication request
+    if (status.authUrl) {
+        return {
+            alreadyConnected: false
         };
     }
 
@@ -245,20 +291,13 @@ async function startTailscaleAuthentication() {
         "up",
         "--hostname=mycloud",
         "--accept-dns=false",
-        "--timeout=1s"
+        "--timeout=10s"
     ]).catch(async (error) => {
         //authentication may still be pending after the timeout
-        const output = await runDockerCommand([
-            "exec",
-            "tailscale",
-            "tailscale",
-            "status",
-            "--json"
-        ]);
+        const pendingStatus = await getTailscaleAuthentication();
 
-        const data = JSON.parse(output);
-
-        if (!data.AuthURL && data.BackendState !== "Running") {
+        if (!pendingStatus.authUrl &&
+            pendingStatus.backendState !== "Running") {
             throw error;
         }
     });
@@ -284,6 +323,32 @@ async function getTailscaleAuthentication() {
         backendState: data.BackendState || "Unknown",
         authUrl: data.AuthURL || null
     };
+}
+
+//configure secure remote access after Tailscale authentication
+async function configureTailscaleServe() {
+    const status = await getTailscaleAuthentication();
+
+    if (status.backendState !== "Running") {
+        throw new Error("Tailscale must be authenticated first");
+    }
+
+    const scriptPath = path.join(
+        __dirname,
+        "..",
+        "initialSetup",
+        "configure-tailscale.sh"
+    );
+
+    const execution = execFileAsync(
+        "/bin/bash",
+        [scriptPath],
+        { timeout: 120000 }
+    );
+
+    execution.child.stdin.end();
+
+    await execution;
 }
 
 //storage capacity and usage info using df
@@ -325,5 +390,6 @@ module.exports = {
     getTailscaleStatus,
     startTailscaleAuthentication,
     getTailscaleAuthentication,
+    configureTailscaleServe,
     getStorageStatus
 };
