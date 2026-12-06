@@ -4,10 +4,12 @@ const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { isIPv4 } = require("node:net");
 
+const os = require("node:os");
+
 const execFileAsync = promisify(execFile);
 
 //execute a restricted docker command using group permissions
-async function runDockerCommand(args){
+async function runDockerCommand(args) {
     const { stdout } = await execFileAsync(
         "/usr/bin/docker",
         args,
@@ -18,7 +20,7 @@ async function runDockerCommand(args){
 }
 
 //status check function (nextcloud)
-async function getServerStatus(){
+async function getServerStatus() {
     return await runDockerCommand([
         "inspect",
         "nextcloud",
@@ -27,8 +29,78 @@ async function getServerStatus(){
     ]);
 }
 
+//retrieve container status and uptime
+async function getContainerDiagnostics(containerName) {
+    const output = await runDockerCommand([
+        "inspect",
+        containerName,
+        "--format",
+        "{{json .State}}"
+    ]);
+
+    const data = JSON.parse(output);
+
+    let uptime = 0;
+
+    if (data.Status === "running") {
+        const startedAt = new Date(data.StartedAt).getTime();
+
+        uptime = Math.max(
+            0,
+            Math.floor((Date.now() - startedAt) / 1000)
+        );
+    }
+
+    return {
+        status: data.Status,
+        uptime: uptime
+    };
+}
+
+//retrieve Node.js backend status and uptime
+function getNodeDiagnostics() {
+    return {
+        status: "running",
+        uptime: Math.floor(process.uptime())
+    };
+}
+
+//retrieve the server's local IPv4 address
+function getLocalIPAddress() {
+    const interfaces = os.networkInterfaces();
+
+    for (const [name, addresses] of Object.entries(interfaces)) {
+        if (!name.startsWith("eth") &&
+            !name.startsWith("en") &&
+            !name.startsWith("wl")) {
+            continue;
+        }
+
+        for (const address of addresses) {
+            if (address.family === "IPv4" && !address.internal) {
+                return address.address;
+            }
+        }
+    }
+
+    return null;
+}
+
+//retrieve all server diagnostics
+async function getServerDiagnostics() {
+    const nextcloud = await getContainerDiagnostics("nextcloud");
+    const tailscale = await getContainerDiagnostics("tailscale");
+
+    return {
+        nextcloud: nextcloud,
+        tailscale: tailscale,
+        node: getNodeDiagnostics(),
+        localIP: getLocalIPAddress()
+    };
+}
+
 //start nextcloud and restore taislcales connection after stop/restart
-async function startServer(){
+async function startServer() {
     await runDockerCommand([
         "start",
         "nextcloud"
@@ -43,7 +115,7 @@ async function startServer(){
 }
 
 //stop nextcloud
-async function stopServer(){
+async function stopServer() {
     await runDockerCommand([
         "stop",
         "nextcloud"
@@ -52,7 +124,7 @@ async function stopServer(){
 }
 
 //restart nextcloud
-async function restartServer(){
+async function restartServer() {
     await runDockerCommand([
         "restart",
         "nextcloud"
@@ -67,7 +139,7 @@ async function restartServer(){
 }
 
 //retrieve tailscale connection status and remote access address
-async function getTailscaleStatus(){
+async function getTailscaleStatus() {
     const output = await runDockerCommand([
         "exec",
         "tailscale",
@@ -79,7 +151,7 @@ async function getTailscaleStatus(){
     const data = JSON.parse(output);
 
     const connected = data.BackendState === "Running" &&
-                      data.Self?.Online === true;  //?. optional chaining, return undefined if not availible
+        data.Self?.Online === true;  //?. optional chaining, return undefined if not availible
 
     const ip = data.TailscaleIPs?.find(isIPv4) || null;
 
@@ -100,10 +172,10 @@ async function getTailscaleStatus(){
 }
 
 //storage capacity and usage info using df
-async function getStorageStatus(){
+async function getStorageStatus() {
     const { stdout } = await execFileAsync(
         "/usr/bin/df",
-        ["-B1", "--output=source,fstype,size,used,avail,pcent,target",  "/"],
+        ["-B1", "--output=source,fstype,size,used,avail,pcent,target", "/"],
         { timeout: 5000 }
     );
 
@@ -127,6 +199,10 @@ async function getStorageStatus(){
 
 module.exports = {
     getServerStatus,
+    getContainerDiagnostics,
+    getNodeDiagnostics,
+    getLocalIPAddress,
+    getServerDiagnostics,
     startServer,
     stopServer,
     restartServer,

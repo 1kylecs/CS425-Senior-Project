@@ -411,3 +411,51 @@ main > p {
     font-size: 13px;
     margin-top: 10px;
 }
+
+/*server diagnostics*/
+.diagnostic-service {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 0;
+    border-bottom: 1px solid #303948;
+}
+
+.diagnostic-service h4 {
+    margin: 0 0 5px;
+    font-size: 15px;
+}
+
+.diagnostic-service p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+.diagnostic-service > span {
+    font-size: 13px;
+    font-weight: bold;
+}
+
+.diagnostic-service .online {
+    color: #4ade80;
+}
+
+.diagnostic-service .offline {
+    color: #f87171;
+}
+
+.diagnostic-address {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 16px;
+    font-size: 13px;
+    color: var(--text-muted);
+}
+
+#diagnostics-message {
+    font-size: 13px;
+    margin-top: 10px;
+}

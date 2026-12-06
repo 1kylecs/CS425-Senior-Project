@@ -30,6 +30,19 @@ const storagePercentage = document.getElementById("storage-percentage");
 const storageBarFill = document.getElementById("storage-bar-fill");
 const storageMessage = document.getElementById("storage-message");
 
+//diagnostic info
+const nextcloudStatus = document.getElementById("nextcloud-status");
+const nextcloudUptime = document.getElementById("nextcloud-uptime");
+
+const tailscaleContainerStatus = document.getElementById("tailscale-container-status");
+const tailscaleUptime = document.getElementById("tailscale-uptime");
+
+const nodeStatus = document.getElementById("node-status");
+const nodeUptime = document.getElementById("node-uptime");
+
+const localIP = document.getElementById("local-ip");
+const diagnosticsMessage = document.getElementById("diagnostics-message");
+
 //update the displayed server status and available buttons
 function updateServerStatus(status) {
     serverStatus.classList.remove("online", "offline", "pending");
@@ -124,10 +137,14 @@ async function controlServer(action) {
         }
 
         updateServerStatus(data.status);
+        await loadServerDiagnostics();
+        await loadTailscaleStatus();
 
         serverMessage.textContent = "Operation completed successfully.";
     } catch (error) {
         await loadServerStatus();
+        await loadServerDiagnostics();
+        await loadTailscaleStatus();
         serverMessage.textContent = error.message;
     }
 }
@@ -253,6 +270,104 @@ async function loadStorageStatus() {
     }
 }
 
+//convert uptime in seconds to readable time
+function formatUptime(seconds) {
+    const days = Math.floor(seconds / 86400);
+    const hours = Math.floor((seconds % 86400) / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+
+    if (days > 0) {
+        return `${days}d ${hours}h ${minutes}m`;
+    }
+
+    if (hours > 0) {
+        return `${hours}h ${minutes}m`;
+    }
+
+    if (minutes > 0) {
+        return `${minutes}m`;
+    }
+
+    return `${seconds}s`;
+}
+
+//update a service's diagnostic information
+function updateDiagnosticService(statusElement, uptimeElement, service) {
+    const running = service.status === "running";
+
+    statusElement.textContent = running
+        ? "● Running"
+        : `● ${service.status}`;
+
+    statusElement.classList.toggle("online", running);
+    statusElement.classList.toggle("offline", !running);
+
+    uptimeElement.textContent = running
+        ? `Uptime: ${formatUptime(service.uptime)}`
+        : "Uptime: --";
+}
+
+//retrieve server diagnostics from the backend
+async function loadServerDiagnostics() {
+    try {
+        const response = await fetch("/api/server/diagnostics");
+
+        if (response.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error("Unable to retrieve server diagnostics");
+        }
+
+        const data = await response.json();
+
+        updateDiagnosticService(
+            nextcloudStatus,
+            nextcloudUptime,
+            data.nextcloud
+        );
+
+        updateDiagnosticService(
+            tailscaleContainerStatus,
+            tailscaleUptime,
+            data.tailscale
+        );
+
+        updateDiagnosticService(
+            nodeStatus,
+            nodeUptime,
+            data.node
+        );
+
+        localIP.textContent = data.localIP || "Unavailable";
+        diagnosticsMessage.textContent = "";
+
+    } catch (error) {
+        const unavailable = {
+            status: "Unavailable",
+            uptime: 0
+        };
+
+        updateDiagnosticService(
+            nextcloudStatus, nextcloudUptime, unavailable
+        );
+
+        updateDiagnosticService(
+            tailscaleContainerStatus, tailscaleUptime, unavailable
+        );
+
+        updateDiagnosticService(
+            nodeStatus, nodeUptime, unavailable
+        );
+
+        localIP.textContent = "Unavailable";
+        diagnosticsMessage.textContent = "Server diagnostics unavailable.";
+        console.error(error);
+    }
+}
+
 //check if the admin is logged in
 async function loadDashboard() {
     try {
@@ -272,6 +387,7 @@ async function loadDashboard() {
         await loadServerStatus();
         await loadTailscaleStatus();
         await loadStorageStatus();
+        await loadServerDiagnostics();
 
     } catch (error) {
         serverStatus.textContent = "Unable to connect";
@@ -330,3 +446,9 @@ if (filesLink) {
 
 //run when dashbaord loads
 loadDashboard();
+
+//automatically refresh server diagnostics
+setInterval(async () => {
+    await loadServerDiagnostics();
+    await loadTailscaleStatus();
+}, 5000);

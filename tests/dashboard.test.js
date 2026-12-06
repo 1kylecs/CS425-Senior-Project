@@ -33,6 +33,8 @@ test("Dashboard displays admin username", async () => {
     }
 
     const context = {
+        setInterval: () => 1, //mock the timer
+
         document: {
             getElementById: getElement
         },
@@ -89,6 +91,27 @@ test("Dashboard displays admin username", async () => {
                 };
             }
 
+            if (url === "/api/server/diagnostics") {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        nextcloud: {
+                            status: "running",
+                            uptime: 10800
+                        },
+                        tailscale: {
+                            status: "running",
+                            uptime: 7200
+                        },
+                        node: {
+                            status: "running",
+                            uptime: 600
+                        },
+                        localIP: "192.168.1.100"
+                    })
+                };
+            }
+
             throw new Error(`Unexpected API request: ${url}`);
         }
     };
@@ -121,6 +144,19 @@ test("Dashboard displays admin username", async () => {
     assert.equal(getElement("storage-available").textContent, "75.0 GiB available");
     assert.equal(getElement("storage-percentage").textContent, "25% used");
     assert.equal(getElement("storage-bar-fill").style.width, "25%");
+
+    //verify server diagnostic statuses
+    assert.equal(elements["nextcloud-status"].textContent, "● Running");
+    assert.equal(elements["tailscale-container-status"].textContent, "● Running");
+    assert.equal(elements["node-status"].textContent, "● Running");
+
+    //verify formatted uptimes
+    assert.equal(elements["nextcloud-uptime"].textContent, "Uptime: 3h 0m");
+    assert.equal(elements["tailscale-uptime"].textContent, "Uptime: 2h 0m");
+    assert.equal(elements["node-uptime"].textContent, "Uptime: 10m");
+
+    //verify local IP address
+    assert.equal(elements["local-ip"].textContent, "192.168.1.100");
 });
 
 //test unauthrozied access
@@ -143,6 +179,8 @@ test("Dashboard redirects unauthorized users to login", async () => {
     }
 
     const context = {
+        setInterval: () => 1, //mock the timer
+
         document: {
             getElementById: getElement
         },

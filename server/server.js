@@ -34,7 +34,8 @@ const {
     stopServer,
     restartServer,
     getTailscaleStatus,
-    getStorageStatus
+    getStorageStatus,
+    getServerDiagnostics
 } = require("./services");
 
 
@@ -75,7 +76,7 @@ const server = http.createServer(async (req, res) => {
                 }
 
                 //validate the username contains only allowed characters
-                if (!/^[a-zA-Z0-9_.-]+$/.test(username.trim())){
+                if (!/^[a-zA-Z0-9_.-]+$/.test(username.trim())) {
                     res.writeHead(400, {
                         "Content-Type": "application/json"
                     });
@@ -105,7 +106,7 @@ const server = http.createServer(async (req, res) => {
                 }
 
                 //prevent multiple setup requests
-                if (setupInProgress){
+                if (setupInProgress) {
                     res.writeHead(409, {
                         "Content-Type": "application/json"
                     });
@@ -125,7 +126,7 @@ const server = http.createServer(async (req, res) => {
                 administratorExists()
                     .then((exists) => {
                         //prevent another admin from being created if the server has already been configured
-                        if(exists){
+                        if (exists) {
                             console.error("[Setup] Administrator account already exists.");
 
                             const error = new Error(
@@ -144,7 +145,7 @@ const server = http.createServer(async (req, res) => {
                     })
                     .then((availible) => {
                         //prevent account creation if nextcloud isnt reachable
-                        if (!availible){
+                        if (!availible) {
                             console.error("[Setup] Nextcloud is unavailible.");
 
                             const error = new Error(
@@ -161,28 +162,28 @@ const server = http.createServer(async (req, res) => {
                         //create the nextcloud admin account
                         return createNextcloudAdministrator(username.trim(), password);
                     })
-                    .then(async() => {
+                    .then(async () => {
                         //create the dashboard admin after nextcloud succeeds
                         console.log("[Setup] Creating local administrator account...");
 
-                        try{
+                        try {
                             const message = await createAdministrator(username.trim(), password);
 
                             //confirm that local admin account was created
                             console.log("[Setup] Local administrator account created successfully.");
 
                             return message;
-                        } catch(error){
+                        } catch (error) {
                             if (error.code === "EEXIST" ||
                                 error.message === "An admin account already exists."
-                            ){
+                            ) {
                                 throw error;
                             }
 
                             //log the original error code
                             console.error("[Setup] Local administrator creation failed:", error.code || error.name);
 
-                            if (error.code === "ERR_021"){
+                            if (error.code === "ERR_021") {
                                 throw error;
                             }
 
@@ -266,11 +267,11 @@ const server = http.createServer(async (req, res) => {
                                 statusCode = 503; //http 503 -> service unavailible
                             }
 
-                            else if (errorCode === "ERR_018"){
+                            else if (errorCode === "ERR_018") {
                                 statusCode = 409; //http 409, account conflict
                             }
 
-                            else if (errorCode === "ERR_020"){
+                            else if (errorCode === "ERR_020") {
                                 statusCode = 400; //bad request if nextcloud rejects password
                             }
                         }
@@ -306,8 +307,8 @@ const server = http.createServer(async (req, res) => {
                 res.end(JSON.stringify({
                     code: invalidRequest ? "ERR_015" : "ERR_013",
                     error: invalidRequest ?
-                    "Invalid administrator setup request." :
-                    "An unexpected server error occured."
+                        "Invalid administrator setup request." :
+                        "An unexpected server error occured."
                 }));
             }
         });
@@ -440,12 +441,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     //get the current status of the Nextcloud container
-    if (req.method === "GET" && req.url === "/api/server/status"){
+    if (req.method === "GET" && req.url === "/api/server/status") {
         const token = getSessionToken(req);
         const session = getSession(token);
 
         //only allow authenticated admins
-        if (!session){
+        if (!session) {
             res.writeHead(401, {
                 "Content-Type": "application/json"
             });
@@ -467,7 +468,7 @@ const server = http.createServer(async (req, res) => {
             res.end(JSON.stringify({
                 status: status
             }));
-        } catch(error){
+        } catch (error) {
             console.error("[Server] Could not retrieve status:", error.message);
 
             res.writeHead(500, {
@@ -487,13 +488,13 @@ const server = http.createServer(async (req, res) => {
         "/api/server/start",
         "/api/server/stop",
         "/api/server/restart"
-    ].includes(req.url)){
+    ].includes(req.url)) {
 
         const token = getSessionToken(req);
         const session = getSession(token);
 
         //check if the user is authenticated, if no session not authenticated and throw error
-        if (!session){
+        if (!session) {
             res.writeHead(401, {
                 "Content-Type": "application/json"
             });
@@ -506,7 +507,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         //reject requests without the required server control header
-        if (req.headers["x-server-control"] !== "true"){
+        if (req.headers["x-server-control"] !== "true") {
             res.writeHead(403, {
                 "Content-Type": "application/json"
             });
@@ -519,7 +520,7 @@ const server = http.createServer(async (req, res) => {
         }
 
         //prevent simultaneous server operations
-        if (serverOperationInProgress){
+        if (serverOperationInProgress) {
             res.writeHead(409, {
                 "Content-Type": "application/json"
             });
@@ -533,18 +534,18 @@ const server = http.createServer(async (req, res) => {
 
         serverOperationInProgress = true;
 
-        try{
+        try {
             //wait to assign value, depending on the API endpoint being req
             let status;
 
             //execute the server operation being req
-            if (req.url === "/api/server/start"){
+            if (req.url === "/api/server/start") {
                 status = await startServer();
             }
-            else if (req.url === "/api/server/stop"){
+            else if (req.url === "/api/server/stop") {
                 status = await stopServer();
             }
-            else if (req.url === "/api/server/restart"){
+            else if (req.url === "/api/server/restart") {
                 status = await restartServer();
             }
 
@@ -556,7 +557,7 @@ const server = http.createServer(async (req, res) => {
             res.end(JSON.stringify({
                 status: status
             }));
-        } catch(error){
+        } catch (error) {
             console.error("[Server] Server operation failed:", error.message);
 
             res.writeHead(500, {
@@ -574,11 +575,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     //retrieve tailscal connection status
-    if (req.method === "GET" && req.url === "/api/tailscale/status"){
+    if (req.method === "GET" && req.url === "/api/tailscale/status") {
         const token = getSessionToken(req);
         const session = getSession(token);
 
-        if (!session){
+        if (!session) {
             res.writeHead(401, {
                 "Content-Type": "application/json"
             });
@@ -590,7 +591,7 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        try{
+        try {
             const status = await getTailscaleStatus();
 
             res.writeHead(200, {
@@ -598,7 +599,7 @@ const server = http.createServer(async (req, res) => {
             });
 
             res.end(JSON.stringify(status));
-        } catch(error){
+        } catch (error) {
             console.error("Failed to retrieve Tailscale status:", error);
 
             res.writeHead(500, {
@@ -614,11 +615,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     //get storage device info and usage
-    if (req.method === "GET" && req.url === "/api/storage/status"){
+    if (req.method === "GET" && req.url === "/api/storage/status") {
         const token = getSessionToken(req);
         const session = getSession(token);
 
-        if (!session){
+        if (!session) {
             res.writeHead(401, {
                 "Content-Type": "application/json"
             });
@@ -630,7 +631,7 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        try{
+        try {
             const status = await getStorageStatus();
 
             res.writeHead(200, {
@@ -639,7 +640,7 @@ const server = http.createServer(async (req, res) => {
 
             res.end(JSON.stringify(status));
 
-        } catch(error){
+        } catch (error) {
             console.error("Failed to retrieve storage status:", error);
 
             res.writeHead(500, {
@@ -648,6 +649,42 @@ const server = http.createServer(async (req, res) => {
 
             res.end(JSON.stringify({
                 error: "Unable to retrieve storage status"
+            }));
+        }
+
+        return;
+    }
+
+    //retrieve server diagnostics
+    if (req.method === "GET" && req.url === "/api/server/diagnostics") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+            return;
+        }
+
+        try {
+            const diagnostics = await getServerDiagnostics();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+            res.end(JSON.stringify(diagnostics));
+        } catch (error) {
+            console.error("Failed to retrieve server diagnostics:", error);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+            res.end(JSON.stringify({
+                error: "Unable to retrieve server diagnostics"
             }));
         }
 
