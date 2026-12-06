@@ -10,10 +10,12 @@ const { validateAccount } = require("../webpage/setupWizard/validation");
 //unit tests
 
 //test 1
-test("Valid credentials advance to the installation step", () => {
+test("Valid credentials create administrator account and redirect to dashboard", async () => {
     const elements = {};
+    let requestUrl;
+    let requestOptions;
 
-    function getElement(id){
+    function getElement(id) {
         if (!elements[id]) {
             elements[id] = {
                 value: "",
@@ -46,6 +48,18 @@ test("Valid credentials advance to the installation step", () => {
             }
         },
 
+        fetch: async (url, options) => {
+            requestUrl = url;
+            requestOptions = options;
+
+            return {
+                ok: true,
+                json: async () => ({
+                    message: "Administrator account created successfully."
+                })
+            };
+        },
+
         validateAccount
     };
 
@@ -62,21 +76,37 @@ test("Valid credentials advance to the installation step", () => {
     getElement("password").value = "Testpassword123!";
     getElement("confirm-password").value = "Testpassword123!";
 
-    getElement("account-form").submit({
-        preventDefault() {}
+    await getElement("account-form").submit({
+        preventDefault() { }
     });
 
-    assert.equal(getElement("account-step").hidden, true);
-    assert.equal(getElement("install-step").hidden, false);
-    assert.equal(getElement("summary-username").textContent, "testadmin");
+    //verify the API request
+    assert.equal(requestUrl, "/api/setup");
+    assert.equal(requestOptions.method, "POST");
+    assert.equal(requestOptions.headers["Content-Type"], "application/json");
+
+    //verify the credentials sent to the backend
+    const requestBody = JSON.parse(requestOptions.body);
+
+    assert.equal(requestBody.username, "testadmin");
+    assert.equal(requestBody.password, "Testpassword123!");
+
+    //verify successful account creation
+    assert.equal(
+        getElement("install-status").textContent,
+        "Administrator account created successfully."
+    );
+
+    assert.equal(context.window.location.href, "/dashboard");
     assert.equal(getElement("error-message").textContent, "");
 });
 
 //test 2, test invalid creds
-test("Invalid credentials prevent advancing", () => {
+test("Invalid credentials prevent administrator account creation", async () => {
     const elements = {};
+    let fetchCalled = false;
 
-    function getElement(id){
+    function getElement(id) {
         if (!elements[id]) {
             elements[id] = {
                 value: "",
@@ -97,7 +127,7 @@ test("Invalid credentials prevent advancing", () => {
         document: {
             getElementById: getElement,
 
-            querySelectorAll(){
+            querySelectorAll() {
                 return [];
             }
         },
@@ -106,6 +136,10 @@ test("Invalid credentials prevent advancing", () => {
                 protocol: "http:",
                 hostname: "localhost"
             }
+        },
+        fetch: async () => {
+            fetchCalled = true;
+            throw new Error("Fetch should not be called with invalid credentials");
         },
 
         validateAccount
@@ -125,17 +159,19 @@ test("Invalid credentials prevent advancing", () => {
     getElement("password").value = "password123";
     getElement("confirm-password").value = "password123";
 
-    getElement("account-step").hidden = false;
-    getElement("install-step").hidden = true;
-
     //submit the form
-    getElement("account-form").submit({
-        preventDefault() {}
+    await getElement("account-form").submit({
+        preventDefault() { }
     });
 
-    //verify the setup wizard doesnt advance
-    assert.equal(getElement("account-step").hidden, false);
-    assert.equal(getElement("install-step").hidden, true);
+    //verify the backend was not contacted
+    assert.equal(fetchCalled, false);
+
+    //verify the submit button remains enabled
+    assert.equal(getElement("install-button").disabled, false);
+
+    //verify the user was not redirected
+    assert.equal(context.window.location.href, undefined);
 
     //verify an error message appears
     assert.match(
