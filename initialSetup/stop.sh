@@ -9,6 +9,7 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
+export COMPOSE_ENV_FILES="$SCRIPT_DIR/default-creds.env"
 
 echo "Stopping Node.js dashboard..."
 
@@ -39,8 +40,7 @@ echo "Stopping and removing Docker containers..."
 
 # Remove project containers and networks.
 # Preserve all persistent volumes and images.
-docker compose down --remove-orphans
-
+docker compose --env-file "$SCRIPT_DIR/default-creds.env" down --remove-orphans
 echo
 echo "All project services stopped."
 echo "Persistent data preserved."

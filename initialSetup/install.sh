@@ -13,7 +13,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 # Verify required project files before installing anything.
-for file in compose.yaml start.sh configure-nextcloud.sh; do
+for file in default-creds.env compose.yaml start.sh configure-nextcloud.sh; do
     if [[ ! -f "$SCRIPT_DIR/$file" ]]; then
         echo "Error: $file not found in $SCRIPT_DIR"
         exit 1
@@ -124,7 +124,7 @@ echo "Validating Docker Compose configuration..."
 echo "-------------------------------------------------------"
 
 # Verify Compose configuration and required environment variables.
-docker compose config --quiet
+docker compose --env-file "$SCRIPT_DIR/default-creds.env" config --quiet
 
 echo
 echo "-------------------------------------------------------"
