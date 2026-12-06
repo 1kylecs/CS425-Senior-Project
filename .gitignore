@@ -1,5 +1,7 @@
-# Local administrator credentials
+# Local account credentials
 server/admin-account.json
+server/user-accounts.json
+server/user-accounts.json.*.tmp
 
 # Environment variables and secrets
 .env
