@@ -35,13 +35,13 @@ test.after(async () => {
 });
 
 //unit test to make sure user is logged in to access information
-test("Unauthenticated users cannot access information", async() => {
+test("Unauthenticated users cannot access information", async () => {
     //start serevre on a temporary port
     await new Promise(resolve => {
         server.listen(0, "127.0.0.1", resolve);
     });
 
-    try{
+    try {
         const port = server.address().port;
 
         //request account info withnout a session cookie
@@ -52,7 +52,7 @@ test("Unauthenticated users cannot access information", async() => {
         //verify the server rejects the req
         assert.equal(response.status, 401);
         assert.equal(result.error, "Not authenticated");
-    } finally{
+    } finally {
         //stop server after test
         await new Promise((resolve, reject) => {
             server.close(error => error ? reject(error) : resolve());
@@ -116,7 +116,12 @@ async function withTestServer(authenticated, callback, role = "admin") {
 }
 
 // Helper function for testing self-registration
-async function withRegistrationServer(adminExists, callback) {
+async function withRegistrationServer(
+    adminExists,
+    callback,
+    authenticated = false,
+    role = "admin"
+) {
     // Remove any previous temporary administrator account
     await fsPromise.rm(testAccountFile, { force: true });
 
@@ -129,8 +134,8 @@ async function withRegistrationServer(adminExists, callback) {
             );
         }
 
-        // Start the server without an authenticated session
-        await withTestServer(false, callback);
+        // Start the server with the requested authentication state
+        await withTestServer(authenticated, callback, role);
 
     } finally {
         // Remove the temporary administrator account
@@ -184,36 +189,37 @@ test("Regular user account information includes the user role", async () => {
         assert.equal(response.status, 200);
         assert.equal(result.username, "testuser");
         assert.equal(result.role, "user");
+        assert.equal(result.canControlServer, false);
     }, "user");
 });
 
 // Test administrator access to the dashboard
 test("Administrators can access the dashboard", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
+    await withRegistrationServer(true, async (baseURL, headers) => {
         const response = await fetch(`${baseURL}/dashboard`, {
             headers: headers,
             redirect: "manual"
         });
 
         assert.equal(response.status, 200);
-    });
+    }, true, "admin");
 });
 
 // Test regular user access to the dashboard
 test("Regular users can access the dashboard", async () => {
-    await withTestServer(true, async (baseURL, headers) => {
+    await withRegistrationServer(true, async (baseURL, headers) => {
         const response = await fetch(`${baseURL}/dashboard`, {
             headers: headers,
             redirect: "manual"
         });
 
         assert.equal(response.status, 200);
-    }, "user");
+    }, true, "user");
 });
 
 // Test unauthenticated dashboard access
 test("Unauthenticated users cannot access the dashboard", async () => {
-    await withTestServer(false, async (baseURL) => {
+    await withRegistrationServer(true, async (baseURL) => {
         const response = await fetch(`${baseURL}/dashboard`, {
             redirect: "manual"
         });
@@ -1118,3 +1124,160 @@ test("Regular user logout invalidates the login session", async () => {
         assert.equal(accountResponse.status, 401);
     });
 });
+
+//reject unauthenticated Tailscale status requests
+test("Unauthenticated users cannot retrieve Tailscale authentication", async () => {
+    await withTestServer(false, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/auth`, {
+            headers: headers
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 401);
+        assert.equal(result.error, "Unauthorized");
+    });
+});
+
+//reject unauthenticated Tailscale setup requests
+test("Unauthenticated users cannot initiate Tailscale setup", async () => {
+    await withTestServer(false, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/setup`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 401);
+        assert.equal(result.error, "Unauthorized");
+    });
+});
+
+//reject authentication status requests through loopback
+test("Loopback connections cannot retrieve Tailscale authentication", async () => {
+    await withTestServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/auth`, {
+            headers: headers
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            result.error,
+            "VPN setup requires a local network connection."
+        );
+    });
+});
+
+//reject Tailscale setup requests through loopback
+test("Loopback connections cannot initiate Tailscale setup", async () => {
+    await withTestServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/setup`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            result.error,
+            "VPN setup requires a local network connection."
+        );
+    });
+});
+
+//reject unauthenticated remote access configuration requests
+test("Unauthenticated users cannot configure Tailscale Serve", async () => {
+    await withTestServer(false, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/configure`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 401);
+        assert.equal(result.error, "Unauthorized");
+    });
+});
+
+//reject remote access configuration requests through loopback
+test("Loopback connections cannot configure Tailscale Serve", async () => {
+    await withTestServer(true, async (baseURL, headers) => {
+        const response = await fetch(`${baseURL}/api/tailscale/configure`, {
+            method: "POST",
+            headers: {
+                ...headers,
+                "X-Server-Control": "true"
+            }
+        });
+
+        const result = await response.json();
+
+        assert.equal(response.status, 403);
+        assert.equal(
+            result.error,
+            "VPN setup requires a local network connection."
+        );
+    });
+});
+
+// Test dashboard access before administrator setup
+test("Dashboard redirects to setup before administrator creation", async () => {
+    await withRegistrationServer(false, async (baseURL) => {
+        const response = await fetch(`${baseURL}/dashboard`, {
+            redirect: "manual"
+        });
+
+        assert.equal(response.status, 302);
+        assert.equal(response.headers.get("location"), "/");
+    });
+});
+
+// Administrator-only API endpoints
+const administratorEndpoints = [
+    { method: "POST", endpoint: "/api/server/start" },
+    { method: "POST", endpoint: "/api/server/stop" },
+    { method: "POST", endpoint: "/api/server/restart" },
+    { method: "POST", endpoint: "/api/tailscale/setup" },
+    { method: "GET", endpoint: "/api/tailscale/auth" },
+    { method: "POST", endpoint: "/api/tailscale/configure" },
+    { method: "GET", endpoint: "/api/tailscale/status" },
+    { method: "GET", endpoint: "/api/storage/status" },
+    { method: "GET", endpoint: "/api/server/diagnostics" }
+];
+
+// Verify regular users cannot access administrator endpoints
+for (const { method, endpoint } of administratorEndpoints) {
+    test(`Regular users cannot access ${method} ${endpoint}`, async () => {
+        await withRegistrationServer(true, async (baseURL, headers) => {
+            const response = await fetch(`${baseURL}${endpoint}`, {
+                method: method,
+                headers: {
+                    ...headers,
+                    "X-Server-Control": "true"
+                }
+            });
+
+            const result = await response.json();
+
+            assert.equal(response.status, 403);
+            assert.equal(
+                result.error,
+                "Administrator access is required."
+            );
+        }, true, "user");
+    });
+}

@@ -2,21 +2,31 @@
 
 set -euo pipefail
 
-# Stop installation if the script is not running with root privileges.
-# Installing packages and modifying system directories requires root access.
+# Require root permissions.
 if [[ $EUID -ne 0 ]]; then
     echo "Error: Run this script using sudo."
     exit 1
 fi
 
-# Ensure APT is available before attempting to install packages.
-if ! command -v apt-get &> /dev/null; then
+# Get the directory containing this script.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+
+# Verify required project files before installing anything.
+for file in compose.yaml start.sh configure-nextcloud.sh; do
+    if [[ ! -f "$SCRIPT_DIR/$file" ]]; then
+        echo "Error: $file not found in $SCRIPT_DIR"
+        exit 1
+    fi
+done
+
+# Ensure APT is available.
+if ! command -v apt-get >/dev/null 2>&1; then
     echo "Error: APT package manager not found."
     exit 1
 fi
 
-# Ensure system is using Ubuntu, since installer uses Dockers
-# official Ubuntu APT repository
+# Ensure the system is running Ubuntu.
 source /etc/os-release
 
 if [[ "$ID" != "ubuntu" ]]; then
@@ -24,40 +34,43 @@ if [[ "$ID" != "ubuntu" ]]; then
     exit 1
 fi
 
-echo ""
+echo
 echo "-------------------------------------------------------"
 echo "Updating packages and installing dependencies..."
 echo "-------------------------------------------------------"
 
-# Update the package index and install the tools needed to
-# download Docker's signing key and verify its packages.
 apt-get update
-apt-get install -y ca-certificates curl jq iproute2 nodejs
 
-echo ""
-echo "-------------------------------------------------------"
-echo "Configuring Docker's package repository..."
-echo "-------------------------------------------------------"
+apt-get install -y \
+    ca-certificates \
+    curl \
+    jq \
+    iproute2 \
+    nodejs
 
-# Read the Ubuntu release codename to select correct
-# Docker packages for installed Ubuntu version.
-UBUNTU_RELEASE="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+# Install Docker only if Docker Engine or Compose is missing.
+if ! command -v docker >/dev/null 2>&1 ||
+   ! docker compose version >/dev/null 2>&1; then
 
-# Create the directory used to store trusted APT signing keys.
-install -m 0755 -d /etc/apt/keyrings
+    echo
+    echo "-------------------------------------------------------"
+    echo "Configuring Docker's package repository..."
+    echo "-------------------------------------------------------"
 
-# Download Docker's official signing key so APT can verify
-# the authenticity of packages downloaded from its repository.
-curl -fsSL \
-    "https://download.docker.com/linux/ubuntu/gpg" \
-    -o /etc/apt/keyrings/docker.asc
+    UBUNTU_RELEASE="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
 
-chmod a+r /etc/apt/keyrings/docker.asc
+    # Create the directory for trusted APT signing keys.
+    install -m 0755 -d /etc/apt/keyrings
 
-# Register Docker's repository with APT.
-# The system architecture is detected automatically, allowing
-# the same script to run on x86-64 VMs and ARM64 Raspberry Pis.
-cat > /etc/apt/sources.list.d/docker.sources <<EOF
+    # Download Docker's official signing key.
+    curl -fsSL \
+        "https://download.docker.com/linux/ubuntu/gpg" \
+        -o /etc/apt/keyrings/docker.asc
+
+    chmod a+r /etc/apt/keyrings/docker.asc
+
+    # Register Docker's official Ubuntu repository.
+    cat > /etc/apt/sources.list.d/docker.sources <<EOF
 Types: deb
 URIs: https://download.docker.com/linux/ubuntu
 Suites: ${UBUNTU_RELEASE}
@@ -66,103 +79,121 @@ Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc
 EOF
 
-echo ""
+    echo
+    echo "-------------------------------------------------------"
+    echo "Installing Docker Engine and Docker Compose..."
+    echo "-------------------------------------------------------"
+
+    apt-get update
+
+    apt-get install -y \
+        docker-ce \
+        docker-ce-cli \
+        containerd.io \
+        docker-buildx-plugin \
+        docker-compose-plugin
+
+else
+    echo
+    echo "Docker Engine and Docker Compose are already installed."
+fi
+
+echo
 echo "-------------------------------------------------------"
-echo "Installing Docker Engine and Docker Compose..."
+echo "Enabling Docker service..."
 echo "-------------------------------------------------------"
 
-# Refresh the package index to include Docker's repository.
-# Install Docker Engine, its command-line tools, container runtime,
-# and the Compose and Buildx plugins.
-apt-get update
-
-apt-get install -y \
-    docker-ce \
-    docker-ce-cli \
-    containerd.io \
-    docker-buildx-plugin \
-    docker-compose-plugin
-
-
-echo ""
-echo "-------------------------------------------------------"
-echo "Starting Docker service..."
-echo "-------------------------------------------------------"
-
-# Start Docker immediately and configure it to start
-# automatically whenever the server boots.
+# Start Docker and enable it automatically on boot.
 systemctl enable --now docker
 
-echo ""
+echo
 echo "-------------------------------------------------------"
-echo "Verifying Docker installation..."
-echo "-------------------------------------------------------"
-
-# Confirm that Docker Engine is installed and its daemon is responding.
-# Also verify that the Docker Compose plugin is available.
-docker info > /dev/null
-docker compose version
-
-echo ""
-echo "-------------------------------------------------------"
-echo "Docker installed, check version..."
+echo "Verifying installed dependencies..."
 echo "-------------------------------------------------------"
 
-# Display installed versions for troubleshooting and verification.
+docker info >/dev/null
+
 docker --version
 docker compose version
+node --version
+jq --version
 
-echo ""
+echo
 echo "-------------------------------------------------------"
-echo "Starting Nextcloud and Tailscale..."
-echo "-------------------------------------------------------"
-
-
-# Get the directory containing this script.
-# This ensures Docker Compose can find compose.yaml even if
-# the script is executed from a different working directory.
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# Verify that the Docker Compose configuration exists.
-if [[ ! -f "$SCRIPT_DIR/compose.yaml" ]]; then
-    echo "Error: compose.yaml not found in $SCRIPT_DIR"
-    exit 1
-fi
-
-# Start Nextcloud AIO and Tailscale in the background.
-# Docker automatically downloads any missing container images.
-docker compose \
-    --env-file "$SCRIPT_DIR/default-creds.env" \
-     -f "$SCRIPT_DIR/compose.yaml" up -d
-
-echo ""
-echo "-------------------------------------------------------"
-echo "Set Nextcloud's trusted LAN IPs"
+echo "Validating Docker Compose configuration..."
 echo "-------------------------------------------------------"
 
-if [[ ! -f "$SCRIPT_DIR/configure-nextcloud.sh" ]]; then
-    echo "Error: configure-nextcloud.sh not found"
-    exit 1
-fi
+# Verify Compose configuration and required environment variables.
+docker compose config --quiet
+
+echo
+echo "-------------------------------------------------------"
+echo "Configuring dashboard systemd service..."
+echo "-------------------------------------------------------"
+
+DASHBOARD_DIR="$(realpath "$SCRIPT_DIR/../server")"
+NODE_BIN="$(command -v node)"
+
+cat > /etc/systemd/system/mycloud-dashboard.service <<EOF
+[Unit]
+Description=MyCloud Node.js Dashboard
+After=network.target docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=$DASHBOARD_DIR
+Environment=HOST=0.0.0.0
+ExecStart=$NODE_BIN $DASHBOARD_DIR/server.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable mycloud-dashboard.service
+
+echo
+echo "-------------------------------------------------------"
+echo "Starting project services..."
+echo "-------------------------------------------------------"
+
+# Start Docker containers and the Node.js dashboard.
+bash "$SCRIPT_DIR/start.sh"
+
+echo
+echo "-------------------------------------------------------"
+echo "Configuring Nextcloud trusted LAN domains..."
+echo "-------------------------------------------------------"
 
 source "$SCRIPT_DIR/configure-nextcloud.sh"
-configure_LAN_domain
 
-echo ""
+configure_LAN_domain || exit 1
+
+echo
 echo "-------------------------------------------------------"
 echo "Installation complete!"
 echo "-------------------------------------------------------"
 
-# Display the running containers.
-docker compose --env-file "$SCRIPT_DIR/default-creds.env" \
-     -f "$SCRIPT_DIR/compose.yaml" ps
+echo
+echo "Dashboard address:"
+echo "http://localhost:3000"
 
-echo ""
-echo "Nextcloud web interface: http://localhost:8080"
+echo
+echo "Nextcloud backend:"
+echo "http://localhost:8080"
 
+echo
+echo "To configure secure remote access, run:"
+echo "sudo $SCRIPT_DIR/configure-tailscale.sh"
 
-echo ""
-echo "Starting Admin web page..."
-env HOST=0.0.0.0 node $SCRIPT_DIR/../server/server.js &
-# add the & so it runs in background.
+echo
+echo "To manage project services:"
+echo "  sudo $SCRIPT_DIR/start.sh"
+echo "  sudo $SCRIPT_DIR/stop.sh"
+echo "  sudo $SCRIPT_DIR/restart.sh"
 
+echo
+echo "To perform a factory reset:"
+echo "  sudo $SCRIPT_DIR/clean.sh"

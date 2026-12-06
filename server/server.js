@@ -6,7 +6,9 @@ const webpageFolder = path.join(__dirname, "../webpage");
 const fsPromise = require("node:fs/promises");
 
 const { getSessionToken } = require("./cookies");
+
 const { validateAccount } = require("../webpage/setupWizard/validation");
+
 const {
     createAdministrator,
     verifyAdministrator,
@@ -16,11 +18,13 @@ const {
     createUser,
     verifyUser
 } = require("./accounts");
+
 const {
     createSession,
     getSession,
     deleteSession
 } = require("./sessions");
+
 const {
     createNextcloudAdministrator,
     createNextcloudUser,
@@ -28,11 +32,32 @@ const {
     rollbackNextcloudAccount
 } = require("./nextcloud");
 
+const {
+    getServerStatus,
+    startServer,
+    stopServer,
+    restartServer,
+    getTailscaleStatus,
+    startTailscaleAuthentication,
+    getTailscaleAuthentication,
+    configureTailscaleServe,
+    getStorageStatus,
+    getServerDiagnostics,
+    isLocalConnection
+} = require("./services");
+
+
 //track whether an admin setup reqauest is running to prevent multiple requests causing interference
 let setupInProgress = false;
 
 // Track usernames currently being registered
 const pendingUsernames = new Set();
+
+//track whether a server operation is currently running
+let serverOperationInProgress = false;
+
+//prevent simultaneous Tailscale setup requests
+let tailscaleSetupInProgress = false;
 
 const server = http.createServer(async (req, res) => {
 
@@ -65,7 +90,7 @@ const server = http.createServer(async (req, res) => {
                 }
 
                 //validate the username contains only allowed characters
-                if (!/^[a-zA-Z0-9_.-]+$/.test(username.trim())){
+                if (!/^[a-zA-Z0-9_.-]+$/.test(username.trim())) {
                     res.writeHead(400, {
                         "Content-Type": "application/json"
                     });
@@ -95,7 +120,7 @@ const server = http.createServer(async (req, res) => {
                 }
 
                 //prevent multiple setup requests
-                if (setupInProgress){
+                if (setupInProgress) {
                     res.writeHead(409, {
                         "Content-Type": "application/json"
                     });
@@ -115,7 +140,7 @@ const server = http.createServer(async (req, res) => {
                 administratorExists()
                     .then((exists) => {
                         //prevent another admin from being created if the server has already been configured
-                        if(exists){
+                        if (exists) {
                             console.error("[Setup] Administrator account already exists.");
 
                             const error = new Error(
@@ -134,7 +159,7 @@ const server = http.createServer(async (req, res) => {
                     })
                     .then((availible) => {
                         //prevent account creation if nextcloud isnt reachable
-                        if (!availible){
+                        if (!availible) {
                             console.error("[Setup] Nextcloud is unavailible.");
 
                             const error = new Error(
@@ -151,28 +176,28 @@ const server = http.createServer(async (req, res) => {
                         //create the nextcloud admin account
                         return createNextcloudAdministrator(username.trim(), password);
                     })
-                    .then(async() => {
+                    .then(async () => {
                         //create the dashboard admin after nextcloud succeeds
                         console.log("[Setup] Creating local administrator account...");
 
-                        try{
+                        try {
                             const message = await createAdministrator(username.trim(), password);
 
                             //confirm that local admin account was created
                             console.log("[Setup] Local administrator account created successfully.");
 
                             return message;
-                        } catch(error){
+                        } catch (error) {
                             if (error.code === "EEXIST" ||
                                 error.message === "An admin account already exists."
-                            ){
+                            ) {
                                 throw error;
                             }
 
                             //log the original error code
                             console.error("[Setup] Local administrator creation failed:", error.code || error.name);
 
-                            if (error.code === "ERR_021"){
+                            if (error.code === "ERR_021") {
                                 throw error;
                             }
 
@@ -256,11 +281,11 @@ const server = http.createServer(async (req, res) => {
                                 statusCode = 503; //http 503 -> service unavailible
                             }
 
-                            else if (errorCode === "ERR_018"){
+                            else if (errorCode === "ERR_018") {
                                 statusCode = 409; //http 409, account conflict
                             }
 
-                            else if (errorCode === "ERR_020"){
+                            else if (errorCode === "ERR_020") {
                                 statusCode = 400; //bad request if nextcloud rejects password
                             }
                         }
@@ -296,8 +321,8 @@ const server = http.createServer(async (req, res) => {
                 res.end(JSON.stringify({
                     code: invalidRequest ? "ERR_015" : "ERR_013",
                     error: invalidRequest ?
-                    "Invalid administrator setup request." :
-                    "An unexpected server error occured."
+                        "Invalid administrator setup request." :
+                        "An unexpected server error occured."
                 }));
             }
         });
@@ -436,8 +461,436 @@ const server = http.createServer(async (req, res) => {
 
         res.end(JSON.stringify({
             username: session.username,
-            role: session.role
+            role: session.role,
+            canControlServer: session.role === "admin" &&
+                isLocalConnection(req.socket.remoteAddress)
         }));
+
+        return;
+    }
+
+    //get the current status of the Nextcloud container
+    if (req.method === "GET" && req.url === "/api/server/status") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        //only allow authenticated admins
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        try {
+            const status = await getServerStatus();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                status: status
+            }));
+        } catch (error) {
+            console.error("[Server] Could not retrieve status:", error.message);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Could not retrieve server status."
+            }));
+        }
+
+        return;
+    }
+
+    //handle server control requests
+    if (req.method === "POST" && [
+        "/api/server/start",
+        "/api/server/stop",
+        "/api/server/restart"
+    ].includes(req.url)) {
+
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        //check if the user is authenticated, if no session not authenticated and throw error
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
+        //only allow server controls from the local network
+        if (!isLocalConnection(req.socket.remoteAddress)) {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Server controls are only available on the local network."
+            }));
+
+            return;
+        }
+
+        //reject requests without the required server control header
+        if (req.headers["x-server-control"] !== "true") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Invalid server control request."
+            }));
+
+            return;
+        }
+
+        //prevent simultaneous server and Tailscale operations
+        if (serverOperationInProgress || tailscaleSetupInProgress) {
+            res.writeHead(409, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Another server operation is already in progress."
+            }));
+
+            return;
+        }
+
+        serverOperationInProgress = true;
+
+        try {
+            //wait to assign value, depending on the API endpoint being req
+            let status;
+
+            //execute the server operation being req
+            if (req.url === "/api/server/start") {
+                status = await startServer();
+            }
+            else if (req.url === "/api/server/stop") {
+                status = await stopServer();
+            }
+            else if (req.url === "/api/server/restart") {
+                status = await restartServer();
+            }
+
+            //return the updated server status
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                status: status
+            }));
+        } catch (error) {
+            console.error("[Server] Server operation failed:", error.message);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Could not perform server operation."
+            }));
+        } finally {
+            serverOperationInProgress = false;
+        }
+
+        return;
+    }
+
+    //handle Tailscale authentication and remote access configuration
+    if (
+        (req.method === "POST" && req.url === "/api/tailscale/setup") ||
+        (req.method === "GET" && req.url === "/api/tailscale/auth") ||
+        (req.method === "POST" && req.url === "/api/tailscale/configure")
+    ) {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+
+        if (!session) {
+            res.writeHead(401);
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
+        //restrict authentication to direct local connections
+        const remoteAddress = req.socket.remoteAddress || "";
+        const ip = remoteAddress.replace(/^::ffff:/, "");
+
+        if (!isLocalConnection(remoteAddress) ||
+            ip === "127.0.0.1" || ip === "::1") {
+            res.writeHead(403);
+            res.end(JSON.stringify({
+                error: "VPN setup requires a local network connection."
+            }));
+            return;
+        }
+
+        //retrieve authentication status
+        if (req.method === "GET") {
+            try {
+                const status = await getTailscaleAuthentication();
+
+                res.writeHead(200);
+                res.end(JSON.stringify(status));
+            } catch (error) {
+                res.writeHead(500);
+                res.end(JSON.stringify({
+                    error: "Unable to retrieve authentication status."
+                }));
+            }
+
+            return;
+        }
+
+        //protect against unauthorized cross-origin requests
+        if (req.headers["x-server-control"] !== "true") {
+            res.writeHead(403);
+            res.end(JSON.stringify({
+                error: "Invalid request."
+            }));
+            return;
+        }
+
+        if (tailscaleSetupInProgress || serverOperationInProgress) {
+            res.writeHead(409);
+            res.end(JSON.stringify({
+                error: "Another operation is in progress."
+            }));
+            return;
+        }
+
+        tailscaleSetupInProgress = true;
+
+        try {
+            if (req.url === "/api/tailscale/configure") {
+                await configureTailscaleServe();
+
+                res.writeHead(200);
+                res.end(JSON.stringify({
+                    success: true
+                }));
+            } else {
+                const result = await startTailscaleAuthentication();
+
+                res.writeHead(200);
+                res.end(JSON.stringify(result));
+            }
+        } catch (error) {
+            res.writeHead(500);
+            res.end(JSON.stringify({
+                error: req.url === "/api/tailscale/configure"
+                    ? "Unable to configure remote access."
+                    : "Unable to initiate Tailscale authentication."
+            }));
+        } finally {
+            tailscaleSetupInProgress = false;
+        }
+
+        return;
+    }
+
+    //retrieve tailscale connection status
+    if (req.method === "GET" && req.url === "/api/tailscale/status") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
+        try {
+            const status = await getTailscaleStatus();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify(status));
+        } catch (error) {
+            console.error("Failed to retrieve Tailscale status:", error);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unable to retrieve remote access status"
+            }));
+        }
+
+        return;
+    }
+
+    //get storage device info and usage
+    if (req.method === "GET" && req.url === "/api/storage/status") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
+        try {
+            const status = await getStorageStatus();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify(status));
+
+        } catch (error) {
+            console.error("Failed to retrieve storage status:", error);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Unable to retrieve storage status"
+            }));
+        }
+
+        return;
+    }
+
+    //retrieve server diagnostics
+    if (req.method === "GET" && req.url === "/api/server/diagnostics") {
+        const token = getSessionToken(req);
+        const session = getSession(token);
+
+        if (!session) {
+            res.writeHead(401, {
+                "Content-Type": "application/json"
+            });
+            res.end(JSON.stringify({
+                error: "Unauthorized"
+            }));
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
+        try {
+            const diagnostics = await getServerDiagnostics();
+
+            res.writeHead(200, {
+                "Content-Type": "application/json"
+            });
+            res.end(JSON.stringify(diagnostics));
+        } catch (error) {
+            console.error("Failed to retrieve server diagnostics:", error);
+
+            res.writeHead(500, {
+                "Content-Type": "application/json"
+            });
+            res.end(JSON.stringify({
+                error: "Unable to retrieve server diagnostics"
+            }));
+        }
 
         return;
     }
@@ -708,6 +1161,33 @@ const server = http.createServer(async (req, res) => {
         "/register.css": "register.css",
         "/register.js": "register.js"
     };
+
+    // Redirect to setup if no administrator account exists
+    if (req.method === "GET" &&
+        (req.url === "/login" ||
+            req.url === "/dashboard" ||
+            req.url === "/register")) {
+        try {
+            const accountExists = await administratorExists();
+
+            if (!accountExists) {
+                res.writeHead(302, {
+                    "Location": "/"
+                });
+
+                res.end();
+
+                return;
+            }
+        } catch (error) {
+            console.error("Could not check admin account", error);
+
+            res.writeHead(500);
+            res.end("Could not determine server setup status");
+
+            return;
+        }
+    }
 
     // Only allow authenticated users to access the dashboard
     if (req.method === "GET" && req.url === "/dashboard") {

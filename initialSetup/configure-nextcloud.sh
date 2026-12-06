@@ -128,8 +128,11 @@ configure_LAN_domain() {
 }
 
 # Retrieve and register the server's Tailscale MagicDNS hostname.
+# Configure Nextcloud for access through Tailscale Serve.
 configure_tailscale_domain() {
     local status hostname
+
+    wait_for_nextcloud || return 1
 
     # Read the hostname from Tailscale's JSON status.
     if ! status=$(docker exec tailscale tailscale status --json); then
@@ -150,7 +153,20 @@ configure_tailscale_domain() {
         return 1
     fi
 
-    add_trusted_domain "$hostname"
+    # Register the Tailscale trusted domain.
+    add_trusted_domain "$hostname" || return 1
+
+    # Ensure Nextcloud generates HTTPS redirects behind Tailscale Serve.
+    echo "Configuring Nextcloud HTTPS reverse proxy support..."
+
+    if ! docker exec -u www-data nextcloud php occ \
+        config:system:set overwriteprotocol --value="https"; then
+        echo "Error: Failed to configure Nextcloud HTTPS support."
+        return 1
+    fi
+
+    echo "Nextcloud HTTPS reverse proxy configured successfully."
+    echo "Nextcloud Tailscale configuration complete."
 }
 
 # when directly executed, display currently trusted domains since I am too lazy to remember the command

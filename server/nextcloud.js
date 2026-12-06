@@ -3,6 +3,15 @@ const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
 
+//helper function to execute restricted docker command without a pw
+function execDocker(args, options = {}){
+    return execFileAsync(
+        "/usr/bin/docker",
+        args,
+        options
+    );
+}
+
 const developmentMode = process.env.NEXTCLOUD_MODE === "mock";
 
 //create custom error code and description to identify specific setup failiures
@@ -23,7 +32,7 @@ async function checkNextcloud() {
 
     //check the real nextcloud docker container
     try {
-        const { stdout } = await execFileAsync("docker", [
+        const { stdout } = await execDocker([
             "exec",
             "-u",
             "www-data",
@@ -47,7 +56,7 @@ async function checkNextcloud() {
 async function nextcloudUserExists(username) {
     try {
         //retrieve existing nextcloud accounts
-        const { stdout } = await execFileAsync("docker", [
+        const { stdout } = await execDocker([
             "exec",
             "-u", "www-data",
             "nextcloud",
@@ -83,7 +92,7 @@ async function rollbackNextcloudAccount(username) {
     console.log("[Nextcloud] Rolling back account creation...");
 
     try {
-        await execFileAsync("docker", [
+        await execDocker([
             "exec",
             "-u", "www-data",
             "nextcloud",
@@ -133,7 +142,7 @@ async function createNextcloudAdministrator(username, password) {
 
     //create the customer account in the existing Nextcloud container
     await new Promise((resolve, reject) => {
-        const child = spawn("docker", [
+        const child = spawn("/usr/bin/docker", [
             "exec",
             "-i",
             "-u", "www-data",
@@ -225,7 +234,7 @@ async function createNextcloudAdministrator(username, password) {
 
     //give the customer administrator privileges (60 second timeout grace period)
     try {
-        await execFileAsync("docker", [
+        await execDocker([
             "exec",
             "-u", "www-data",
             "nextcloud",
@@ -309,7 +318,7 @@ async function createNextcloudUser(username, password) {
     console.log("[Nextcloud] Creating user account...");
 
     await new Promise((resolve, reject) => {
-        const child = spawn("docker", [
+        const child = spawn("/usr/bin/docker", [
             "exec", "-i", "-u", "www-data", "nextcloud", "sh", "-c",
             'IFS= read -r OC_PASS; export OC_PASS; exec php occ user:add --password-from-env -- "$1"',
             "sh", username
