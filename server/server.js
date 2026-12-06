@@ -12,7 +12,11 @@ const { validateAccount } = require("../webpage/setupWizard/validation");
 const {
     createAdministrator,
     verifyAdministrator,
-    administratorExists
+    administratorExists,
+    administratorUsernameExists,
+    userExists,
+    createUser,
+    verifyUser
 } = require("./accounts");
 
 const {
@@ -45,6 +49,9 @@ const {
 
 //track whether an admin setup reqauest is running to prevent multiple requests causing interference
 let setupInProgress = false;
+
+// Track usernames currently being registered
+const pendingUsernames = new Set();
 
 //track whether a server operation is currently running
 let serverOperationInProgress = false;
@@ -209,7 +216,7 @@ const server = http.createServer(async (req, res) => {
                     })
                     .then((message) => {
                         //automaticaly log in hte new admin
-                        const token = createSession(username.trim());
+                        const token = createSession(username.trim(), "admin");
 
                         res.writeHead(200, {
                             "Content-Type": "application/json",
@@ -323,7 +330,7 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    //check if frontend requested admin login
+    // Handle administrator and regular user login
     if (req.method === "POST" && req.url === "/api/login") {
 
         let body = "";
@@ -355,8 +362,20 @@ const server = http.createServer(async (req, res) => {
                     return;
                 }
 
-                //verify credentials against stored admin account
-                const valid = await verifyAdministrator(username.trim(), password);
+                // Determine which type of account is attempting to log in
+                let role;
+                let valid;
+
+                // Verify administrator credentials
+                if (await administratorUsernameExists(username.trim())) {
+                    role = "admin";
+                    valid = await verifyAdministrator(username.trim(), password);
+
+                } else {
+                    // Verify regular user credentials
+                    role = "user";
+                    valid = await verifyUser(username.trim(), password);
+                }
 
                 if (!valid) {
                     res.writeHead(401, {
@@ -371,7 +390,7 @@ const server = http.createServer(async (req, res) => {
                 }
 
                 //create session after succesful login
-                const token = createSession(username.trim());
+                const token = createSession(username.trim(), role);
 
                 //Set-Cookie remembers the token
                 res.writeHead(200, {
@@ -384,7 +403,7 @@ const server = http.createServer(async (req, res) => {
                 }));
 
             } catch (error) {
-                console.error("Administrator login error:", error);
+                console.error("Account login error:", error);
 
                 res.writeHead(500, {
                     "Content-Type": "application/json"
@@ -442,7 +461,9 @@ const server = http.createServer(async (req, res) => {
 
         res.end(JSON.stringify({
             username: session.username,
-            canControlServer: isLocalConnection(req.socket.remoteAddress)
+            role: session.role,
+            canControlServer: session.role === "admin" &&
+                isLocalConnection(req.socket.remoteAddress)
         }));
 
         return;
@@ -509,6 +530,19 @@ const server = http.createServer(async (req, res) => {
 
             res.end(JSON.stringify({
                 error: "Not authenticated"
+            }));
+
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
             }));
 
             return;
@@ -615,6 +649,19 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
         //restrict authentication to direct local connections
         const remoteAddress = req.socket.remoteAddress || "";
         const ip = remoteAddress.replace(/^::ffff:/, "");
@@ -709,6 +756,19 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
         try {
             const status = await getTailscaleStatus();
 
@@ -744,6 +804,19 @@ const server = http.createServer(async (req, res) => {
 
             res.end(JSON.stringify({
                 error: "Unauthorized"
+            }));
+
+            return;
+        }
+
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
             }));
 
             return;
@@ -788,6 +861,19 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
+        // Only allow administrators to access this endpoint
+        if (session.role !== "admin") {
+            res.writeHead(403, {
+                "Content-Type": "application/json"
+            });
+
+            res.end(JSON.stringify({
+                error: "Administrator access is required."
+            }));
+
+            return;
+        }
+
         try {
             const diagnostics = await getServerDiagnostics();
 
@@ -809,24 +895,8 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // Handle regular Nextcloud user account creation
-    if (req.method === "POST" && req.url === "/api/users") {
-
-        // Verify that the administrator is authenticated
-        const token = getSessionToken(req);
-        const session = getSession(token);
-
-        if (!session) {
-            res.writeHead(401, {
-                "Content-Type": "application/json"
-            });
-
-            res.end(JSON.stringify({
-                error: "Not authenticated"
-            }));
-
-            return;
-        }
+    // Handle regular user registration
+    if (req.method === "POST" && req.url === "/api/register") {
 
         // Require JSON content for user creation requests
         const contentType = req.headers["content-type"] || "";
@@ -897,6 +967,19 @@ const server = http.createServer(async (req, res) => {
                 const body = Buffer.concat(chunks).toString("utf8");
                 const { username, password } = JSON.parse(body) ?? {};
 
+                // Only allow self-registration after administrator setup
+                if (setupInProgress || !(await administratorExists())) {
+                    res.writeHead(403, {
+                        "Content-Type": "application/json"
+                    });
+
+                    res.end(JSON.stringify({
+                        error: "Administrator setup must be completed before registration."
+                    }));
+
+                    return;
+                }
+
                 // Check that valid credentials were provided
                 if (typeof username !== "string" ||
                     typeof password !== "string" ||
@@ -930,26 +1013,82 @@ const server = http.createServer(async (req, res) => {
                     return;
                 }
 
-                // Check whether Nextcloud is available
-                if (!(await checkNextcloud())) {
-                    res.writeHead(503, {
-                        "Content-Type": "application/json"
-                    });
+                // Normalize username for duplicate checking
+                const usernameKey = username.toLowerCase();
 
-                    res.end(JSON.stringify({
-                        code: "ERR_012",
-                        error: "Nextcloud is currently unavailable."
-                    }));
+                // Prevent simultaneous creation of the same username
+                if (pendingUsernames.has(usernameKey)) {
+                    const error = new Error(
+                        "Account creation for this username is already in progress."
+                    );
 
-                    return;
+                    error.code = "ERR_018";
+                    throw error;
                 }
 
-                // Create the regular Nextcloud user account
-                await createNextcloudUser(username, password);
+                // Lock account creation for this username
+                pendingUsernames.add(usernameKey);
 
-                // Send successful account creation response
+                try {
+                    // Check for existing local accounts
+                    if (await administratorUsernameExists(username) ||
+                        await userExists(username)) {
+
+                        const error = new Error("This username already exists.");
+                        error.code = "ERR_018";
+
+                        throw error;
+                    }
+
+                    // Check whether Nextcloud is available
+                    if (!(await checkNextcloud())) {
+                        res.writeHead(503, {
+                            "Content-Type": "application/json"
+                        });
+
+                        res.end(JSON.stringify({
+                            code: "ERR_012",
+                            error: "Nextcloud is currently unavailable."
+                        }));
+
+                        return;
+                    }
+
+                    // Create the regular Nextcloud user account
+                    await createNextcloudUser(username, password);
+
+                    // Create the local regular user account
+                    try {
+                        await createUser(username, password);
+
+                    } catch (error) {
+                        console.error(
+                            "[Users] Local account creation failed:",
+                            error.code || error.name
+                        );
+
+                        // Remove the newly created Nextcloud account
+                        await rollbackNextcloudAccount(username);
+
+                        const storageError = new Error(
+                            "Could not save the local user account."
+                        );
+
+                        storageError.code = "ERR_010";
+                        throw storageError;
+                    }
+
+                } finally {
+                    // Release the username lock
+                    pendingUsernames.delete(usernameKey);
+                }
+
+                // Automatically log in newly registered users
+                const token = createSession(username, "user");
+
                 res.writeHead(201, {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "Set-Cookie": `session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`
                 });
 
                 res.end(JSON.stringify({
@@ -972,16 +1111,18 @@ const server = http.createServer(async (req, res) => {
                     errorMessage = "Invalid JSON request.";
                 }
 
-                // Handle custom Nextcloud error codes
+                // Handle custom account creation error codes
                 else if ([
                     "ERR_003",
                     "ERR_004",
                     "ERR_005",
                     "ERR_006",
                     "ERR_007",
+                    "ERR_010",
                     "ERR_018",
                     "ERR_019",
-                    "ERR_020"
+                    "ERR_020",
+                    "ERR_021"
                 ].includes(error.code)) {
                     errorCode = error.code;
                     errorMessage = error.message;
@@ -1016,16 +1157,16 @@ const server = http.createServer(async (req, res) => {
         "/dashboard": "dashboard.html",
         "/dashboard.css": "dashboard.css",
         "/dashboard.js": "dashboard.js",
-        "/create-user": "createUser.html",
-        "/createUser.css": "createUser.css",
-        "/createUser.js": "createUser.js"
+        "/register": "register.html",
+        "/register.css": "register.css",
+        "/register.js": "register.js"
     };
 
-    //redirect to setup if no administrator account exists
+    // Redirect to setup if no administrator account exists
     if (req.method === "GET" &&
         (req.url === "/login" ||
             req.url === "/dashboard" ||
-            req.url === "/create-user")) {
+            req.url === "/register")) {
         try {
             const accountExists = await administratorExists();
 
@@ -1048,12 +1189,12 @@ const server = http.createServer(async (req, res) => {
         }
     }
 
-    //only allow authenticated admins to access dashboard
-    if (req.method === "GET" &&
-        (req.url === "/dashboard" || req.url === "/create-user")) {
+    // Only allow authenticated users to access the dashboard
+    if (req.method === "GET" && req.url === "/dashboard") {
         const token = getSessionToken(req);
         const session = getSession(token);
 
+        // Redirect unauthenticated users to the login page
         if (!session) {
             res.writeHead(302, {
                 "Location": "/login"

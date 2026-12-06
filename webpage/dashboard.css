@@ -94,8 +94,7 @@ main > p {
 }
 
 /*open files link*/
-#files-link,
-#create-user-button {
+#files-link {
     display: inline-block;
     background-color: var(--primary);
     color: white;
@@ -106,8 +105,7 @@ main > p {
     transition: background-color 0.2s;
 }
 
-#files-link:hover,
-#create-user-button:hover {
+#files-link:hover {
     background-color: var(--primary-hover);
 }
 
@@ -490,4 +488,9 @@ main > p {
     background-color: var(--border-color);
     color: var(--text-secondary);
     cursor: not-allowed;
+}
+
+/* Hide administrator-only cards from regular users */
+.admin-only[hidden] {
+    display: none !important;
 }

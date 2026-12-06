@@ -1,0 +1,162 @@
+/*dark mode palette*/
+:root {
+    --background: #10141c;
+    --card-background: #1c2431;
+    --border-color: #303948;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --success: #15803d;
+    --danger: #b93838;
+}
+
+/*page styling*/
+body {
+    font-family: Arial, sans-serif;
+    background-color: var(--background);
+    margin: 0;
+    color: var(--text-primary);
+}
+
+/*top nav bar*/
+header {
+    background-color: var(--card-background);
+    padding: 20px 40px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid var(--border-color);
+}
+
+header h1 {
+    font-size: 22px;
+    margin: 0;
+}
+
+/*back to login button*/
+#back-button {
+    background-color: var(--border-color);
+    color: var(--text-primary);
+    text-decoration: none;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 14px;
+}
+
+#back-button:hover {
+    background-color: #475569;
+    color: white;
+}
+
+/*main page content*/
+main {
+    max-width: 500px;
+    margin: 40px auto;
+    padding: 0 20px;
+}
+
+/*create user account card*/
+.register-card {
+    background-color: var(--card-background);
+    padding: 30px;
+    border-radius: 12px;
+    border: 1px solid var(--border-color);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+
+.register-card h2 {
+    margin-top: 0;
+    font-size: 28px;
+}
+
+.register-card > p {
+    color: var(--text-secondary);
+    line-height: 1.5;
+    margin-bottom: 25px;
+}
+
+/*account creation form*/
+#register-form {
+    display: flex;
+    flex-direction: column;
+}
+
+#register-form label {
+    font-weight: bold;
+    margin-bottom: 8px;
+}
+
+#register-form input {
+    padding: 12px;
+    background-color: var(--background);
+    color: var(--text-primary);
+    font-size: 16px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    margin-bottom: 20px;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+#register-form input:focus {
+    outline: 2px solid var(--primary);
+    border-color: transparent;
+}
+
+/*create account button*/
+#submit-button {
+    background-color: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 14px;
+    font-size: 16px;
+    font-weight: bold;
+    transition: background-color 0.2s;
+    cursor: pointer;
+}
+
+#submit-button:hover:not(:disabled) {
+    background-color: var(--primary-hover);
+}
+
+#submit-button:disabled {
+    background-color: var(--border-color);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+/*account creation status*/
+#status-message {
+    font-size: 14px;
+    margin: 0 0 15px;
+}
+
+#status-message.success {
+    color: #4ade80;
+}
+
+#status-message.error {
+    color: #f87171;
+}
+
+/*small screens*/
+@media (max-width: 600px) {
+    header {
+        padding: 15px 20px;
+        gap: 15px;
+    }
+
+    header h1 {
+        font-size: 18px;
+    }
+
+    main {
+        margin-top: 25px;
+    }
+
+    .register-card {
+        padding: 20px;
+    }
+}

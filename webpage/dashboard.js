@@ -1,4 +1,6 @@
 const usernameDisplay = document.getElementById("username");
+const dashboardHeading = document.getElementById("dashboard-heading");
+const adminCards = document.querySelectorAll(".admin-only");
 const serverStatus = document.getElementById("server-status");
 
 const logoutButton = document.getElementById("logout-button");
@@ -53,6 +55,9 @@ const diagnosticsMessage = document.getElementById("diagnostics-message");
 
 //default server control to false until permissions are confirmed
 let canControlServer = false;
+
+// Default to regular user permissions until the role is confirmed
+let isAdministrator = false;
 
 //update the displayed server status and available buttons
 function updateServerStatus(status) {
@@ -556,7 +561,7 @@ async function loadServerDiagnostics() {
     }
 }
 
-//check if the admin is logged in
+// Check if the user is logged in and load their dashboard
 async function loadDashboard() {
     try {
         const response = await fetch("/api/me");
@@ -568,16 +573,32 @@ async function loadDashboard() {
 
         const data = await response.json();
 
-        //display admin username
+        // Display the authenticated username
         usernameDisplay.textContent = data.username;
 
-        canControlServer = data.canControlServer === true;
+        // Determine the account role
+        isAdministrator = data.role === "admin";
 
-        //retrieve current nextcloud and tailscale server status
-        await loadServerStatus();
-        await loadTailscaleStatus();
-        await loadStorageStatus();
-        await loadServerDiagnostics();
+        canControlServer = isAdministrator &&
+            data.canControlServer === true;
+
+        // Display the appropriate dashboard heading
+        dashboardHeading.textContent = isAdministrator
+            ? "Administrator Dashboard"
+            : "User Dashboard";
+
+        // Show administrator-only cards
+        adminCards.forEach(card => {
+            card.hidden = !isAdministrator;
+        });
+
+        // Retrieve administrator-only dashboard information
+        if (isAdministrator) {
+            await loadServerStatus();
+            await loadTailscaleStatus();
+            await loadStorageStatus();
+            await loadServerDiagnostics();
+        }
 
     } catch (error) {
         serverStatus.textContent = "Unable to connect";
@@ -621,6 +642,9 @@ connectDeviceButton.addEventListener("click", () => {
 
 //toggle VPN device list
 manageDevicesButton.addEventListener("click", async () => {
+    if (!isAdministrator) {
+        return;
+    }
     deviceSection.hidden = !deviceSection.hidden;
     connectionInstructions.hidden = true;
 
@@ -639,8 +663,10 @@ if (filesLink) {
 //run when dashbaord loads
 loadDashboard();
 
-//automatically refresh server diagnostics
+// Automatically refresh administrator dashboard information
 setInterval(async () => {
-    await loadServerDiagnostics();
-    await loadTailscaleStatus();
+    if (isAdministrator) {
+        await loadServerDiagnostics();
+        await loadTailscaleStatus();
+    }
 }, 5000);

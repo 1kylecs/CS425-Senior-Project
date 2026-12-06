@@ -194,8 +194,8 @@ if [[ "$PURGE" == true ]]; then
 fi
 
 # ADD WEBPAGE INFO TO BE CLEANED HERE, LIKE ACCOUNT INFO
-rm "$SCRIPT_DIR/../server/user-accounts.json"
-rm "$SCRIPT_DIR/../server/admin-account.json"
+rm -f "$SCRIPT_DIR/../server/user-accounts.json"
+rm -f "$SCRIPT_DIR/../server/admin-account.json"
 
 
 echo

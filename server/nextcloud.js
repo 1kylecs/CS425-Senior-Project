@@ -318,7 +318,7 @@ async function createNextcloudUser(username, password) {
     console.log("[Nextcloud] Creating user account...");
 
     await new Promise((resolve, reject) => {
-        const child = spawn("docker", [
+        const child = spawn("/usr/bin/docker", [
             "exec", "-i", "-u", "www-data", "nextcloud", "sh", "-c",
             'IFS= read -r OC_PASS; export OC_PASS; exec php occ user:add --password-from-env -- "$1"',
             "sh", username

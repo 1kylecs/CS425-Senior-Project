@@ -6,11 +6,18 @@ const sessions = new Map();
 //sessions default expiriy time (24 hrs), 24 hours * 60 minutes * 60 seconds * 1000ms
 const SESSION_DURATION = 24 * 60 * 60 * 1000;
 
-function createSession(username){
+function createSession(username, role){
+
+    // Validate the account role
+    if (role !== "admin" && role !== "user") {
+        throw new Error("Invalid account role.");
+    }
+
     const token = crypto.randomBytes(32).toString("hex");
 
     const session = {
         username: username,
+        role: role,
         expiresAt: Date.now() + SESSION_DURATION
     };
 
@@ -40,7 +47,7 @@ function getSession(token){
     return session;
 }
 
-//delete session when the admin logs out
+//delete session when the user logs out
 function deleteSession(token){
     return sessions.delete(token);
 }

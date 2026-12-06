@@ -1,5 +1,5 @@
 // Get account creation form elements
-const form = document.getElementById("create-user-form");
+const form = document.getElementById("register-form");
 const usernameInput = document.getElementById("username");
 const passwordInput = document.getElementById("password");
 const confirmPasswordInput = document.getElementById("confirm-password");
@@ -41,7 +41,7 @@ form.addEventListener("submit", async (event) => {
 
     try {
         // Send account credentials to the backend
-        const response = await fetch("/api/users", {
+        const response = await fetch("/api/register", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json"
@@ -62,12 +62,8 @@ form.addEventListener("submit", async (event) => {
             return;
         }
 
-        // Display successful account creation
-        statusMessage.textContent = data.message;
-        statusMessage.className = "success";
-
-        // Clear the form after successful account creation
-        form.reset();
+        // Redirect the newly authenticated user to the dashboard
+        window.location.href = "/dashboard";
 
     } catch (error) {
         statusMessage.textContent = "Could not connect to the server.";

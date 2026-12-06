@@ -10,6 +10,14 @@ const vm = require("node:vm");
 test("Dashboard displays admin username", async () => {
     const elements = {};
 
+    // Mock administrator-only dashboard cards
+    const adminCards = [
+        { hidden: true },
+        { hidden: true },
+        { hidden: true },
+        { hidden: true }
+    ];
+
     function getElement(id) {
         if (!elements[id]) {
             elements[id] = {
@@ -36,7 +44,10 @@ test("Dashboard displays admin username", async () => {
         setInterval: () => 1, //mock the timer
 
         document: {
-            getElementById: getElement
+            getElementById: getElement,
+            querySelectorAll: (selector) => {
+                return selector === ".admin-only" ? adminCards : [];
+            }
         },
         window: {
             location: {
@@ -51,6 +62,7 @@ test("Dashboard displays admin username", async () => {
                     ok: true,
                     json: async () => ({
                         username: "testadmin",
+                        role: "admin",
                         canControlServer: true
                     })
                 };
@@ -132,6 +144,16 @@ test("Dashboard displays admin username", async () => {
 
     //verify the admin info is displayed
     assert.equal(getElement("username").textContent, "testadmin");
+    // Verify administrator dashboard heading
+    assert.equal(
+        getElement("dashboard-heading").textContent,
+        "Administrator Dashboard"
+    );
+
+    // Verify administrator-only cards are visible
+    adminCards.forEach(card => {
+        assert.equal(card.hidden, false);
+    });
     assert.equal(getElement("server-status").textContent, "● Online");
     assert.equal(elements["tailscale-status"].textContent, "● Remote Access Ready");
 
@@ -184,7 +206,8 @@ test("Dashboard redirects unauthorized users to login", async () => {
         setInterval: () => 1, //mock the timer
 
         document: {
-            getElementById: getElement
+            getElementById: getElement,
+            querySelectorAll: () => []
         },
         window: {
             location: {
@@ -212,4 +235,152 @@ test("Dashboard redirects unauthorized users to login", async () => {
 
     //verify the user is redirected to login page
     assert.equal(context.window.location.href, "/login");
+});
+
+// Create a simulated regular user dashboard
+async function setupRegularUserDashboard() {
+    const elements = {};
+    const requests = [];
+    const adminCards = [
+        { hidden: true },
+        { hidden: true },
+        { hidden: true },
+        { hidden: true }
+    ];
+
+    let refreshCallback;
+
+    function getElement(id) {
+        if (!elements[id]) {
+            elements[id] = {
+                style: {},
+                textContent: "",
+                disabled: false,
+                href: "",
+                classList: {
+                    add() { },
+                    remove() { },
+                    toggle() { }
+                },
+                replaceChildren() { },
+                addEventListener(event, callback) {
+                    this[event] = callback;
+                }
+            };
+        }
+
+        return elements[id];
+    }
+
+    const context = {
+        setInterval: (callback) => {
+            refreshCallback = callback;
+            return 1;
+        },
+
+        document: {
+            getElementById: getElement,
+            querySelectorAll: (selector) => {
+                return selector === ".admin-only" ? adminCards : [];
+            }
+        },
+
+        window: {
+            location: {
+                protocol: "http:",
+                hostname: "localhost",
+                href: "/dashboard"
+            }
+        },
+
+        fetch: async (url) => {
+            requests.push(url);
+
+            if (url === "/api/me") {
+                return {
+                    ok: true,
+                    json: async () => ({
+                        username: "testuser",
+                        role: "user",
+                        canControlServer: false
+                    })
+                };
+            }
+
+            throw new Error(`Unexpected API request: ${url}`);
+        }
+    };
+
+    const scriptPath = path.join(
+        __dirname,
+        "../webpage/dashboard.js"
+    );
+
+    const script = fs.readFileSync(scriptPath, "utf8");
+
+    vm.runInNewContext(script, context);
+
+    await vm.runInContext("loadDashboard()", context);
+
+    return {
+        getElement,
+        adminCards,
+        requests,
+        refreshCallback,
+        context
+    };
+}
+
+// Test regular user dashboard
+test("Dashboard displays regular user information and hides administrator cards", async () => {
+    const {
+        getElement,
+        adminCards,
+        context
+    } = await setupRegularUserDashboard();
+
+    // Verify regular user information
+    assert.equal(
+        getElement("username").textContent,
+        "testuser"
+    );
+
+    assert.equal(
+        getElement("dashboard-heading").textContent,
+        "User Dashboard"
+    );
+
+    // Verify administrator-only cards remain hidden
+    adminCards.forEach(card => {
+        assert.equal(card.hidden, true);
+    });
+
+    // Verify the user remains on the dashboard
+    assert.equal(context.window.location.href, "/dashboard");
+
+    // Verify the regular user can access Nextcloud
+    assert.equal(
+        getElement("files-link").href,
+        "http://localhost:8080"
+    );
+});
+
+// Test regular user dashboard API requests
+test("Regular user dashboard does not request administrator-only information", async () => {
+    const {
+        requests,
+        refreshCallback
+    } = await setupRegularUserDashboard();
+
+    // Verify the dashboard requested account information
+    assert.ok(requests.includes("/api/me"));
+
+    // Verify automatic refresh does not request admin information
+    assert.equal(typeof refreshCallback, "function");
+    await refreshCallback();
+
+    // Verify only account information was requested
+    assert.ok(
+        requests.every(url => url === "/api/me")
+    );
 });
